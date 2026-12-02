@@ -38,6 +38,8 @@ from .core import call_tool, TOOL_DEFS, start_guard, stop_guard
 from .reader import TOOL_DEFS as READER_DEFS, call_reader
 from .ui import UI_DEFS, call_ui
 from .anchors import ANCHOR_DEFS, call_anchor
+from .ocr import OCR_DEFS, call_ocr
+from .see import SEE_DEFS, call_see
 from .arbitration import STATE
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,16 +52,23 @@ READ_TOOLS = {
     "guard_status",
     "read_document", "search_files",
     # accessibility-tree reads: no mouse, no screenshot
-    "ui_status", "ui_tree", "ui_find", "ui_text", "ui_wait",
+    "ui_status", "ui_tree", "ui_map", "ui_find", "ui_text", "ui_wait",
+    "msaa_read",
+    # local OCR reads: pixels, but no mouse and no network
+    "ocr_map", "ocr_read", "ocr_find",
+    # the unified "look at it" entry point
+    "see",
     "anchor_get", "anchor_list",
 }
 # UIA actions act on the control itself via a pattern, so they never move the
 # cursor -> they must NOT be gated on user mouse activity.
 UI_ACTION_TOOLS = {"ui_click", "ui_set_value", "ui_focus"}
 ANCHOR_TOOLS = {"anchor_set", "anchor_delete"}
-MOUSE_TOOLS = {"move", "click", "click_image", "scroll", "anchor_click"}
+MOUSE_TOOLS = {"move", "click", "click_image", "scroll", "anchor_click",
+               "ocr_click"}
 READER_TOOLS = {"read_document", "search_files"}
-ALL_TOOLS = {t["name"]: t for t in (TOOL_DEFS + READER_DEFS + UI_DEFS + ANCHOR_DEFS)}
+ALL_TOOLS = {t["name"]: t for t in (TOOL_DEFS + READER_DEFS + UI_DEFS
+                                    + ANCHOR_DEFS + OCR_DEFS + SEE_DEFS)}
 
 
 class Daemon:
@@ -104,6 +113,10 @@ class Daemon:
                 STATE.count_read()
                 if tool.startswith("ui_"):
                     result = call_ui(tool, args)
+                elif tool.startswith("ocr_"):
+                    result = call_ocr(tool, args)
+                elif tool == "see":
+                    result = call_see(args)
                 elif tool.startswith("anchor_"):
                     result = call_anchor(tool, args)
                 elif tool in READER_TOOLS:
@@ -140,7 +153,10 @@ class Daemon:
                 if tool in MOUSE_TOOLS:
                     STATE.mark_self_moving(True)
                 try:
-                    result = call_tool(tool, args)
+                    if tool.startswith("ocr_"):
+                        result = call_ocr(tool, args)
+                    else:
+                        result = call_tool(tool, args)
                 finally:
                     if tool in MOUSE_TOOLS:
                         # Settle briefly, then clear so subsequent user motion is seen

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wincontrol"
-version = "0.4.0"
+version = "0.5.0"
 description = "A lightweight Windows computer-use MCP server"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,6 +16,17 @@ dependencies = ["Pillow>=9.0"]
 # Accessibility-tree backend (UI Automation). Without it the project still
 # works, but every ui_* tool reports "backend unavailable".
 uia = ["comtypes>=1.2"]
+# Local OCR backend (Windows.Media.Ocr). Python 3.13 has no wheels for the old
+# winsdk/winrt monolith; the modular winrt-* packages do work.
+ocr = [
+    "winrt-runtime",
+    "winrt-Windows.Media.Ocr",
+    "winrt-Windows.Graphics.Imaging",
+    "winrt-Windows.Storage",
+    "winrt-Windows.Storage.Streams",
+    "winrt-Windows.Globalization",
+    "winrt-Windows.Foundation",
+]
 
 [project.scripts]
 wincontrol = "wincontrol.cli:main"

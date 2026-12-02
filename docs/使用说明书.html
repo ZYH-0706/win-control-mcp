@@ -221,10 +221,11 @@
       <tr><th>软件类型</th><th>例子</th><th>能读吗</th></tr>
       <tr><td>传统 Windows 程序</td><td>系统对话框、文件资源管理器、记事本、Office</td><td>✅ 完整</td></tr>
       <tr><td>浏览器内核且开了无障碍</td><td>Edge、Chrome</td><td>✅ 通常可以</td></tr>
-      <tr><td>Qt 自绘</td><td><b>微信</b></td><td>❌ 只有外壳，读不到按钮</td></tr>
-      <tr><td>Electron 自绘</td><td><b>嘉立创 EDA</b></td><td>❌ 同上</td></tr>
+      <tr><td>Qt 自绘</td><td><b>微信</b></td><td>❌ 只有外壳，读不到按钮 → 用 OCR（见第 7 章）</td></tr>
+      <tr><td>Electron（应用关了无障碍）</td><td>WorkBuddy 本身</td><td>❌ 只有外壳 → 用 OCR（见第 7 章）</td></tr>
+      <tr><td>Electron（应用开了无障碍）</td><td><b>嘉立创 EDA 专业版</b></td><td>✅ 584 个控件全读得到</td></tr>
     </table>
-    <p>遇到 ❌ 的软件，工具会直接告诉你"这个窗口读不了，请用截图方式"，不会假装读到了。</p>
+    <p>遇到 ❌ 的软件，工具会直接告诉你"这个窗口读不了"，然后自动改走第 7 章的 OCR 方式，不会假装读到了。</p>
 
     <h3>那微信、EDA 怎么办：锚点记忆</h3>
     <p>这类界面读不到控件，但界面位置其实<b>几乎不变</b>。所以可以"第一次用眼睛定位，之后记住"：</p>
@@ -234,9 +235,55 @@
     <p class="note">锚点会记住当时的窗口大小和屏幕分辨率。如果窗口不再最大化、或你换了分辨率，它会提示"位置已失效"让你重新定位，而不是默默点错地方。</p>
   </div>
 
-  <!-- 7 安全须知 -->
+  <!-- 7 本地 OCR + 编号地图 -->
   <div class="card">
-    <h2><span class="num">7</span>安全须知（重要）</h2>
+    <h2><span class="num">7</span>读不到控件的软件：本地 OCR + 编号地图</h2>
+    <p class="lede">微信、WPS 的表格区、各类画布——这些界面是软件自己一笔一笔画出来的，系统里根本没有"控件"这个概念。以前只能截图丢给视觉大模型看，慢且贵；现在改成<b>在本机做文字识别</b>：不联网，0.4 秒，每一行字都带精确位置。</p>
+
+    <h3>两条路，一个入口</h3>
+    <p>你不用记"这个软件该用哪种方式"，直接说"看一眼"就行，工具自己判断：</p>
+    <table>
+      <tr><th>软件情况</th><th>用哪条路</th><th>拿到什么</th><th>耗时</th></tr>
+      <tr><td>能读控件（记事本、资源管理器、嘉立创 EDA）</td><td>读控件树</td><td>角色 + 名字 + 矩形，可让控件自己执行动作</td><td>0.05-0.3 秒</td></tr>
+      <tr><td>读不到控件（微信、画布）</td><td>本地 OCR</td><td>每一行文字 + 精确矩形，可点文字中心</td><td>0.4-0.7 秒</td></tr>
+      <tr><td>需要看"长什么样"（颜色、图标、布局）</td><td>截图 + 看图</td><td>图像本身</td><td>2-5 秒</td></tr>
+    </table>
+
+    <h3>OCR 读出来的东西长这样</h3>
+    <p>拿一张微信聊天窗口的截图（3072×1920）实测，返回的是带编号的清单：</p>
+    <table>
+      <tr><th>编号</th><th>文字</th><th>位置（屏幕像素）</th><th>大小</th></tr>
+      <tr><td>12</td><td>下半年积极分子培训第二组</td><td>147,283</td><td>211×17</td></tr>
+      <tr><td>13</td><td>25级自动化3班牟游：谢谢</td><td>148,307</td><td>208×17</td></tr>
+      <tr><td>14</td><td>第三期积极分子培训负责人</td><td>147,364</td><td>210×17</td></tr>
+      <tr><td>—</td><td colspan="3">全图共识别 107 行，耗时 423 毫秒，全程离线</td></tr>
+    </table>
+    <p class="note">这些坐标是<b>屏幕坐标</b>，不用换算——直接点第 12 行的中心就是那行字。</p>
+
+    <h3>怎么用：看一次，点多次</h3>
+    <div class="step"><div class="n">1</div><div class="txt"><b>看一眼</b>：<code>see("微信")</code> — 返回编号地图，告诉你这台机器上是"读控件"还是"读文字"。</div></div>
+    <div class="step"><div class="n">2</div><div class="txt"><b>点一个编号</b>：读控件时用 <code>ui_click(idx=26)</code>（控件自己执行，鼠标不动）；读文字时用 <code>ocr_click(idx=12)</code>（点那行字的中心）。</div></div>
+    <div class="step"><div class="n">3</div><div class="txt"><b>再点下一个</b>：编号在几秒内一直有效，不用重新读一遍。这就是"看一次 0.2 秒，之后每次点击几十毫秒"。</div></div>
+
+    <h3>它比"截图问大模型"强在哪</h3>
+    <table>
+      <tr><th></th><th>截图 + 视觉大模型</th><th>本地 OCR（现在）</th></tr>
+      <tr><td>速度</td><td>2-5 秒</td><td><b>0.4-0.7 秒</b></td></tr>
+      <tr><td>联网</td><td>必须</td><td><b>完全不用</b></td></tr>
+      <tr><td>坐标</td><td>模型"估"出来的，常常差一行</td><td><b>引擎给的真实矩形</b></td></tr>
+      <tr><td>输出</td><td>一段描述</td><td><b>可逐条点击的清单</b></td></tr>
+      <tr><td>认错字</td><td>偶尔</td><td>也会（"星期三"可能认成"期三"），但位置不受影响</td></tr>
+    </table>
+    <p class="warn">OCR 是"认字"，不是"理解"。它不会告诉你哪一行是新消息、哪个按钮是主按钮——那部分仍然靠 AI 自己判断。好在它认字很快，可以连着看。</p>
+
+    <h3>出问题时的自我检查</h3>
+    <p>如果识别出来是空的，先跑一次体检：</p>
+    <div class="step"><div class="n">✓</div><div class="txt">命令行执行 <code>python -m wincontrol.selftest</code>，它会列出每个窗口"能不能读、读到多少、花了多久"，还会测一遍 OCR。锁屏或显示器关闭时会明确提示"截图全黑，像素没有信息"，而不是假装什么都没读到。</div></div>
+  </div>
+
+  <!-- 8 安全须知 -->
+  <div class="card">
+    <h2><span class="num">8</span>安全须知（重要）</h2>
     <div class="danger">⚠️ <b>这个软件能真实操作你的电脑</b>——打字、按键、关窗口都会真的发生。它不会"模拟演示"，是动真格的。</div>
     <ul>
       <li><b>发文字 / 按快捷键前，一定先确认顶部绿标签和下拉框选中的是正确窗口。</b>软件会自动激活目标窗口再操作，选错就会打错地方。</li>
@@ -249,7 +296,7 @@
 
   <!-- 8 常见问题 -->
   <div class="card">
-    <h2><span class="num">8</span>常见问题</h2>
+    <h2><span class="num">9</span>常见问题</h2>
 
     <div class="faq"><div class="q">Q：双击图标后，浏览器没自动打开？</div>
       <div class="a">看有没有黑色命令行窗口弹出。有的话，手动打开浏览器访问 <code>http://127.0.0.1:8765</code> 即可。没弹窗口可能是 Python 环境异常。</div></div>
@@ -272,7 +319,7 @@
 
   <!-- 7 给开发者 -->
   <div class="card">
-    <h2><span class="num">9</span>给爱折腾的你</h2>
+    <h2><span class="num">10</span>给爱折腾的你</h2>
     <p>这个控制面板只是"皮"，真正的能力在底层——它是一个标准 <b>MCP Server</b>，可以让 AI（Claude、Codex、Gemini CLI 等）直接调用这 12 个工具来控制电脑。</p>
     <ul>
       <li>项目地址：<a href="https://github.com/ZYH-0706/win-control-mcp">github.com/ZYH-0706/win-control-mcp</a></li>

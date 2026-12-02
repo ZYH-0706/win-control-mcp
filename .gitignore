@@ -9,3 +9,6 @@ dist/
 *.egg-info/
 .last_shot.json
 .anchors.json
+*.png.json
+shots/
+selftest_*.json

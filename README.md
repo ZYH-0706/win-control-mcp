@@ -39,7 +39,111 @@ POST /pause | /resume    # 急停 / 恢复
 POST /config             # {"enabled":true,"idle_threshold":0.8}
 ```
 
-## 🆕 v0.4 不截图、不靠视觉模型：直接读可访问性树（UI Automation）
+## 🆕 v0.5 两个翻案：Electron 其实读得到，微信改用本地 OCR
+
+v0.4 里有两句话是错的，v0.5 把它们改正了。
+
+### 翻案一：不是"读不到"，是"读法不对"
+
+v0.4 用 `GetFirstChildElement` / `GetNextSiblingElement` 一层层往下走。**每走一步都是一次跨进程 COM 调用**，600 个控件就是两三千次，于是慢到只能截断，最后得出"Electron 读不到"的错误结论。
+
+改成一次 `FindAllBuildCache`：**一次调用把整棵子树 + 指定属性全部拿回来**。同一个嘉立创 EDA（Electron/Chromium）：
+
+| 读法 | 结果 | 耗时 |
+|------|------|------|
+| 逐层遍历（v0.4） | 15 个节点，全是壳 | 139-294 ms |
+| 一次批量读（v0.5） | **584 个节点 / 198 个有名控件** | **~250 ms** |
+
+真实读出来的东西（节选）：
+
+```jsonc
+  0 Pane      "高速无线DAP调试器 | 嘉立创EDA(专业版) - V4.1.60" @0,0 3072x1824
+  2   Text    "文件" @260,16 56x31
+  4   Text    "编辑" @399,16 57x31
+ 26   Hyperlink"通知" @2322,10 37x54
+ 33   Group   "切换亮度" @1056,76 165x40
+```
+
+顺带修掉一个隐蔽 bug：comtypes 把缓存的矩形返回成 `(x, y, 宽, 高)`，不是 `(左, 上, 右, 下)`。按后者解析，每个控件的宽高都是负数——之前 WPS 里那些 `-936x50` 就是这么来的。
+
+### 翻案二：微信能读——但不是读控件，是读像素
+
+微信 4.x 把整个界面画在一块 Direct2D 画布（`MMUIRenderSubWindowHW`）上，MSAA 只能问到 2 个子节点，UIA 是 0。这是应用自己的设计，没有第三条路。
+
+但"读像素"不等于"必须调用视觉大模型"。Windows 自带 OCR 引擎（照片/截图工具用的那个），**离线、免费、带每个词的矩形**。之前卡在 Python 3.13 没有 `winsdk` 轮子——换成拆分的 `winrt-*` 包就通了：
+
+```
+pip install winrt-runtime winrt-Windows.Media.Ocr winrt-Windows.Graphics.Imaging
+pip install winrt-Windows.Storage winrt-Windows.Storage.Streams
+pip install winrt-Windows.Globalization winrt-Windows.Foundation
+```
+
+实测同一张微信聊天截图（3072×1920）：
+
+| 方式 | 拿到什么 | 耗时 | 联网 |
+|------|----------|------|------|
+| 截图 + 视觉大模型（v0.4） | 一句描述，坐标靠模型猜 | 2-5 s | 要 |
+| 截图 + Windows OCR（v0.5） | **107 行文字，每行精确矩形** | **0.4-0.7 s** | 不要 |
+
+```jsonc
+// ocr_map("微信") 的真实输出（节选）
+ 12 "下半年积极分子培训第二组" @147,283 211x17
+ 13 "25级自动化3班牟游：谢谢"   @148,307 208x17
+ 14 "第三期积极分子培训负责人"   @147,364 210x17
+```
+
+### 一个新的入口：`see()`
+
+不用再记"这个软件该用哪个后端"。`see(window)` 自己判断：能读树就读树（0.2 s，带名字），读不到就本地 OCR（0.4 s，带文字），两种情况都返回**编号地图**，下一步动作完全一样：
+
+```jsonc
+see("微信")        // { backend: "ocr", count: 107, map: " 12 \"...\" @147,283 ..." }
+ocr_click(idx=12)  // 直接点第 12 行文字的中心
+
+see("嘉立创EDA")   // { backend: "uia", count: 198, map: " 26 Hyperlink \"通知\" ..." }
+ui_click(idx=26)   // 按编号走 UIA pattern，光标不动
+```
+
+**"看一次，点多次"**：快照里的控件引用留在进程内，所以一次 0.2 s 的读之后，后面每次点击都是几十毫秒，不用重新扫。
+
+### 自检：这台机器现在到底能干什么
+
+```
+python -m wincontrol.selftest          # 打印能力矩阵
+python -m wincontrol.selftest --json   # 机器可读
+```
+
+真实输出（本机，2026-12-02）：
+
+```
+window                                            tree  nodes  named    read
+------------------------------------------------------------------------------
+主机弹出窗口                                          yes     26     26    46ms
+*FOCUS GUARD OK - Notepad                          yes     56     54   160ms
+主文件夹 - 文件资源管理器                                 yes     95     68   535ms
+高速无线DAP调试器 | 嘉立创EDA(专业版) - V4.1.60            yes    198    186   234ms
+Main_PCB1_2026-12-02.xlsx - WPS Office             yes     21      5   443ms
+微信                                                  no      2      0    22ms
+WorkBuddy (Electron, 未开 a11y)                      no      0      0    83ms
+
+local OCR (Windows.Media.Ocr, zh-Hans-CN)
+  wx_sent_full.png      107 lines    423 ms
+  wx_typed.png           66 lines    439 ms
+```
+
+### 能力边界（说清楚，不吹）
+
+| 软件类型 | 例子 | 能读到什么 | 靠什么 |
+|----------|------|-----------|--------|
+| Win32 / WPF / UWP | 资源管理器、记事本、系统对话框 | 全部控件 + 名字 + 矩形 | UIA 批量读 |
+| Electron（应用开了 a11y） | 嘉立创 EDA 专业版 | 584 个节点，菜单/按钮/面板全有 | UIA 批量读 |
+| Electron（应用关了 a11y） | WorkBuddy 本身 | 只有窗口壳 | 本地 OCR |
+| Qt 自绘 | 微信 4.x、WPS 表格区 | 只有标题栏按钮 | 本地 OCR |
+| 游戏 / CAD 画布 | — | 只有像素 | 本地 OCR |
+
+**一句话**：能读控件就读控件（准、快、不动鼠标），读不到就读像素（本地 OCR，0.4 s）；两条都不通的情况，才轮到截图 + 视觉模型。
+
+## v0.4 不截图、不靠视觉模型：直接读可访问性树（UI Automation）
 
 截图 + 视觉模型能用，但慢（每次 2-5 秒）且不准（估像素会差一行）。Windows 本身就把每个控件的**角色、名字、自动化 ID、精确矩形、当前值**放在 UI Automation 里。读这棵树，同样的活从"秒级 + 可能点偏"变成"毫秒级 + 精确"。
 
@@ -88,7 +192,8 @@ Window   '运行'
 | Win32 / WinForms / WPF / UWP | 系统对话框、资源管理器、记事本、Office | ✅ 完整 |
 | Chromium 系（开了无障碍） | Edge、Chrome | ✅ 通常可用 |
 | Qt 自绘 | **微信（Weixin 4.x）** | ❌ 只有窗口/面板外壳，0 个可交互控件 |
-| Electron 自绘（关闭 a11y） | **嘉立创 EDA** | ❌ 同上 |
+| Electron（关闭了 a11y） | WorkBuddy 自身 | ❌ 只有窗口壳 → 用 `ocr_map` |
+| Electron（应用开了 a11y） | **嘉立创 EDA 专业版** | ✅ 584 个节点（v0.5 实测） |
 
 对后者，`ui_status` 会明确告诉你 `usable: false`，并说明"退回截图 + click_image"。这是应用的限制，不是工具的缺陷——任何宣称"所有软件都能读控件"的项目，在这两个软件上同样读不到。
 
