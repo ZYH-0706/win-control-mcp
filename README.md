@@ -55,6 +55,15 @@ click_image(x=800, y=238, image=m["path"])      # 直接填图片上的像素，
 
 图片像素 → 屏幕坐标的换算由库完成（`physical = origin + pixel / scale`），调用方永远不用乘 1.6。
 
+**1.5 看清再点：放大裁剪 + 坐标网格**
+
+坐标换算对了，仍然会点偏——因为"靠肉眼估像素"本身就不准，差一行就点到隔壁。两个工具解决它：
+
+- **`crop_shot(x, y, width, height, zoom=3)`**：裁剪放大某个区域。放大图**自带坐标映射**，在放大图上读到的像素可以直接丢给 `click_image`，不用换算回原图。
+- **`grid_shot(step=100)`**：在图上叠加带数字刻度的网格。有了刻度，"这一行在 y≈470"是读出来的，不是猜出来的。
+
+实测：微信会话列表里，"爸爸"那一行用网格读出中心 y≈470，一次点击命中；此前纯靠目测 y 值，连续点错两行。
+
 **2. 焦点抢夺：动手前自动把前台抢回来**
 
 宿主 IDE 会在两次调用之间把窗口抢到前台，于是下一次点击落在 IDE 上。
@@ -91,6 +100,7 @@ daemon 执行 `/task` 时会在绑定窗口后**自动开启守护线程**，任
 | 类别 | 工具 |
 |------|------|
 | 感知 | `list_windows`、`get_foreground`、`screenshot`（可指定窗口）、`screen_info`、`guard_status` |
+| 看准再点 | `crop_shot`（裁剪放大）、`grid_shot`（坐标网格） |
 | 窗口控制 | `activate_window`（默认最大化）、`set_target`、`close_window` |
 | 焦点守护 | `start_guard`、`stop_guard` |
 | 鼠标 | `move`、`click`、`click_image`（截图坐标直点）、`scroll` |
@@ -98,7 +108,7 @@ daemon 执行 `/task` 时会在绑定窗口后**自动开启守护线程**，任
 | 应用 | `launch_app` |
 | 无截图读取 | `read_document`（pptx/docx/xlsx）、`search_files` |
 
-共 19 个工具，覆盖日常桌面自动化 + 后台文件读取 + 前后台焦点管理。
+共 21 个工具，覆盖日常桌面自动化 + 后台文件读取 + 前后台焦点管理。
 
 ## 安装
 

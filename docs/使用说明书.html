@@ -31,6 +31,8 @@
     display:inline-flex;align-items:center;justify-content:center;font-size:15px;flex:none}
   h3{font-size:17px;margin:22px 0 10px;color:#1e3a5f}
   p{margin:10px 0}
+  .lede{color:var(--muted);font-size:14px}
+  .note{background:#fff7ed;border-left:3px solid #fb923c;padding:10px 12px;border-radius:6px;font-size:14px}
   .step{display:flex;gap:14px;align-items:flex-start;margin:14px 0;
     background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
   .step .n{background:var(--brand2);color:#fff;width:28px;height:28px;border-radius:50%;
@@ -163,9 +165,33 @@
     <div class="step"><div class="n">2</div><div class="txt">顶部绿标签告诉你当前前台是谁，下拉框列出所有窗口。</div></div>
   </div>
 
-  <!-- 5 安全须知 -->
+  <!-- 5 点击为什么会偏 -->
   <div class="card">
-    <h2><span class="num">5</span>安全须知（重要）</h2>
+    <h2><span class="num">5</span>为什么以前会点偏，现在不会了</h2>
+    <p class="lede">AI 控制鼠标最容易翻车的三件事，这一版都从工程上堵住了。你不需要做任何额外操作。</p>
+
+    <h3>① 坐标自动换算：截图上的点，直接就是屏幕上的点</h3>
+    <p>截图会被缩小保存（比如 3072 宽的屏幕存成 1920 宽的图）。照着图上的像素去点，差 1.6 倍，必然偏移。现在截屏会带回"缩放比例 + 屏幕原点"，点击时自动换算——不再有人肉乘法。</p>
+
+    <h3>② 窗口默认最大化，且不再被别的软件抢走前台</h3>
+    <p>以前窗口一会儿大一会儿小，坐标全废；中途被别的窗口（比如本工具的界面）抢到前台，点击就落到别的窗口上。现在：</p>
+    <ul>
+      <li>激活窗口时<b>默认最大化</b>；被重新置前时若不是最大化，会自动最大化；</li>
+      <li>一旦绑定了目标窗口，<b>每次点击/打字前都会先把目标窗口抢回前台</b>；长任务期间还有后台线程持续看守。</li>
+    </ul>
+
+    <h3>③ 先放大、再对网格，最后才点</h3>
+    <p>坐标换算对了，还是会点偏——因为"用眼睛估像素"本身就不准，差一行就点到隔壁。所以看图时可以用：</p>
+    <ul>
+      <li><b>裁剪放大</b>：把列表区域放大 3 倍，小字看得清；放大图自带坐标映射，在放大图上读到的位置可以直接点。</li>
+      <li><b>坐标网格</b>：图上叠加每 100 像素一条的刻度线，"这一行在 y≈470"是读出来的，不是猜的。</li>
+    </ul>
+    <p class="note">实测：在微信会话列表里找某个人，以前连续点错两行；用网格读出 y≈470 后，一次命中。</p>
+  </div>
+
+  <!-- 6 安全须知 -->
+  <div class="card">
+    <h2><span class="num">6</span>安全须知（重要）</h2>
     <div class="danger">⚠️ <b>这个软件能真实操作你的电脑</b>——打字、按键、关窗口都会真的发生。它不会"模拟演示"，是动真格的。</div>
     <ul>
       <li><b>发文字 / 按快捷键前，一定先确认顶部绿标签和下拉框选中的是正确窗口。</b>软件会自动激活目标窗口再操作，选错就会打错地方。</li>
@@ -176,9 +202,9 @@
     </ul>
   </div>
 
-  <!-- 6 常见问题 -->
+  <!-- 7 常见问题 -->
   <div class="card">
-    <h2><span class="num">6</span>常见问题</h2>
+    <h2><span class="num">7</span>常见问题</h2>
 
     <div class="faq"><div class="q">Q：双击图标后，浏览器没自动打开？</div>
       <div class="a">看有没有黑色命令行窗口弹出。有的话，手动打开浏览器访问 <code>http://127.0.0.1:8765</code> 即可。没弹窗口可能是 Python 环境异常。</div></div>
@@ -201,7 +227,7 @@
 
   <!-- 7 给开发者 -->
   <div class="card">
-    <h2><span class="num">7</span>给爱折腾的你</h2>
+    <h2><span class="num">8</span>给爱折腾的你</h2>
     <p>这个控制面板只是"皮"，真正的能力在底层——它是一个标准 <b>MCP Server</b>，可以让 AI（Claude、Codex、Gemini CLI 等）直接调用这 12 个工具来控制电脑。</p>
     <ul>
       <li>项目地址：<a href="https://github.com/ZYH-0706/win-control-mcp">github.com/ZYH-0706/win-control-mcp</a></li>
