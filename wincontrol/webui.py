@@ -80,8 +80,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    url = f"http://127.0.0.1:{PORT}"
+    # 端口被占用时自动顺延，保证双击启动永远成功
+    port = PORT
+    srv = None
+    for candidate in range(PORT, PORT + 20):
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", candidate), Handler)
+            port = candidate
+            break
+        except OSError:
+            continue
+    if srv is None:
+        print(f"端口 {PORT}-{PORT + 19} 都被占用，无法启动。")
+        return
+    url = f"http://127.0.0.1:{port}"
     print(f"wincontrol panel running at {url}")
     print("Close this window or press Ctrl+C to stop.")
     threading.Timer(0.8, lambda: webbrowser.open(url)).start()
