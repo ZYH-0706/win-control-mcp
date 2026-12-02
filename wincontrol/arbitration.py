@@ -44,7 +44,8 @@ class ArbitrationState:
         self._lock = threading.RLock()
         self.paused = False                 # kill-switch: blocks all writes
         self.interrupted = False            # one-shot interrupt for current task
-        self.last_user_input = 0.0          # timestamp of detected user mouse activity
+        self.last_user_input = time.time()  # timestamp of detected user mouse activity
+        self.user_moves_seen = 0            # how many times real user motion was detected
         self.idle_threshold = 0.8           # seconds of user idle before AI may write
         self.enabled = True                 # master switch for arbitration
         self.current_task = ""              # description of the running task
@@ -67,6 +68,7 @@ class ArbitrationState:
                 "interrupted": self.interrupted,
                 "arbitration_enabled": self.enabled,
                 "user_idle_seconds": round(time.time() - self.last_user_input, 2),
+                "user_moves_seen": self.user_moves_seen,
                 "idle_threshold": self.idle_threshold,
                 "running": self.running,
                 "current_task": self.current_task,
@@ -153,6 +155,7 @@ class ArbitrationState:
                     moved = (dx * dx + dy * dy) >= 9
                     if moved and not self._self_moving:
                         self.last_user_input = time.time()
+                        self.user_moves_seen += 1
                 self._last_cursor = pos
             self._stop_event.wait(0.05)  # 20 Hz sampling
 

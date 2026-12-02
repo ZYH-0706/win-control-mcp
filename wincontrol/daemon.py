@@ -44,7 +44,8 @@ SHOT_DIR = os.path.join(PROJECT_ROOT, "shots")
 os.makedirs(SHOT_DIR, exist_ok=True)
 
 READ_TOOLS = {
-    "list_windows", "get_foreground", "screenshot", "screen_info", "guard_status",
+    "list_windows", "get_foreground", "screenshot", "crop_shot", "grid_shot", "screen_info",
+    "guard_status",
     "read_document", "search_files",
 }
 MOUSE_TOOLS = {"move", "click", "click_image", "scroll"}
@@ -282,9 +283,19 @@ def main() -> None:
         return
 
     DAEMON.emit("daemon", f"daemon listening on {port}", port=port)
-    print(f"wincontrol daemon running at http://127.0.0.1:{port}")
-    print(f"hotkey registered: {hotkey_ok}")
-    print(f"panel: http://127.0.0.1:{port}/panel")
+
+    # pythonw.exe has sys.stdout = None — print() would raise AttributeError
+    # and kill the background service right after startup.
+    def _say(msg: str) -> None:
+        if sys.stdout is not None:
+            try:
+                print(msg, flush=True)
+            except Exception:
+                pass
+
+    _say(f"wincontrol daemon running at http://127.0.0.1:{port}")
+    _say(f"hotkey registered: {hotkey_ok}")
+    _say(f"panel: http://127.0.0.1:{port}/panel")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -382,6 +382,109 @@ def click_image(x: int, y: int, image: str | None = None,
     return res
 
 
+def crop_shot(image: str | None = None, x: int = 0, y: int = 0,
+              width: int | None = None, height: int | None = None,
+              zoom: float = 2.0, path: str | None = None) -> dict[str, Any]:
+    """Crop + magnify a region of a screenshot so small UI text is readable.
+
+    The returned image carries its own coordinate mapping, so you can read a
+    pixel off the *zoomed* crop and pass it straight to ``click_image`` —
+    the conversion back to screen coordinates is already baked in.
+    """
+    from PIL import Image
+
+    meta = _shot_meta(image)
+    src = meta["path"]
+    scale = float(meta.get("scale") or 1.0)
+    ox, oy = meta.get("origin", [0, 0])
+
+    im = Image.open(src)
+    W, H = im.size
+    x = max(0, min(int(x), W - 1))
+    y = max(0, min(int(y), H - 1))
+    width = int(width or (W - x))
+    height = int(height or (H - y))
+    width = max(1, min(width, W - x))
+    height = max(1, min(height, H - y))
+
+    crop = im.crop((x, y, x + width, y + height))
+    zw, zh = int(width * zoom), int(height * zoom)
+    crop = crop.resize((zw, zh), Image.LANCZOS)
+
+    if path is None:
+        path = src.replace(".png", f"_crop_{x}_{y}_{width}x{height}.png")
+    path = os.path.abspath(path)
+    crop.save(path)
+
+    new_meta = {
+        "path": path,
+        "origin": [ox + x / scale, oy + y / scale],
+        "original_size": [width / scale, height / scale],
+        "saved_size": [zw, zh],
+        "scale": scale * zoom,
+        "parent": src,
+        "crop_rect": [x, y, width, height],
+        "hint": "click_image on this file uses zoomed-crop pixels",
+    }
+    global _LAST_SHOT
+    _LAST_SHOT = new_meta
+    try:
+        with open(path + ".json", "w", encoding="utf-8") as f:
+            json.dump(new_meta, f, ensure_ascii=False)
+        with open(SHOT_INDEX, "w", encoding="utf-8") as f:
+            json.dump({"last": path}, f)
+    except Exception:
+        pass
+    return new_meta
+
+
+def grid_shot(image: str | None = None, step: int = 100,
+              path: str | None = None) -> dict[str, Any]:
+    """Overlay a labeled coordinate grid on a screenshot (or crop).
+
+    Reading a pixel position by eye is unreliable — one row off is the most
+    common misclick. With gridlines every ``step`` pixels plus axis labels,
+    coordinates can be read against a reference instead of estimated. The
+    grid is drawn *on* the pixels, so the coordinate mapping is unchanged and
+    ``click_image`` still works with the same numbers.
+    """
+    from PIL import Image, ImageDraw
+
+    meta = _shot_meta(image)
+    src = meta["path"]
+    im = Image.open(src).convert("RGB")
+    W, H = im.size
+    d = ImageDraw.Draw(im)
+    col = (255, 0, 128)
+    for x in range(0, W, step):
+        d.line([(x, 0), (x, H)], fill=col, width=1)
+        d.text((x + 2, 2), str(x), fill=col)
+        d.text((x + 2, H - 12), str(x), fill=col)
+    for y in range(0, H, step):
+        d.line([(0, y), (W, y)], fill=col, width=1)
+        d.text((2, y + 1), str(y), fill=col)
+        d.text((W - 34, y + 1), str(y), fill=col)
+
+    if path is None:
+        path = src.replace(".png", f"_grid{step}.png")
+    path = os.path.abspath(path)
+    im.save(path)
+
+    new_meta = dict(meta)
+    new_meta.update({"path": path, "grid_step": step, "parent": src,
+                     "hint": "grid lines are drawn on pixels — coordinates unchanged"})
+    global _LAST_SHOT
+    _LAST_SHOT = new_meta
+    try:
+        with open(path + ".json", "w", encoding="utf-8") as f:
+            json.dump(new_meta, f, ensure_ascii=False)
+        with open(SHOT_INDEX, "w", encoding="utf-8") as f:
+            json.dump({"last": path}, f)
+    except Exception:
+        pass
+    return new_meta
+
+
 def screen_info() -> dict[str, Any]:
     w = u32.GetSystemMetrics(0)
     h = u32.GetSystemMetrics(1)
@@ -581,6 +684,18 @@ TOOL_DEFS = [
          "path": {"type": "string", "description": "Optional output path."},
          "max_width": {"type": "integer", "description": "Max width of saved image (default 1600)."},
          "window": {"type": "string", "description": "Optional: capture only this window (HWND or title). Image origin becomes the window's top-left."}}}},
+    {"name": "crop_shot", "description": "Crop and magnify part of a screenshot so small text is readable. The crop keeps its own coordinate mapping, so pixels read off the zoomed crop can be passed straight to click_image.",
+     "inputSchema": {"type": "object", "properties": {
+         "image": {"type": "string", "description": "Source screenshot; defaults to the most recent one."},
+         "x": {"type": "integer"}, "y": {"type": "integer"},
+         "width": {"type": "integer"}, "height": {"type": "integer"},
+         "zoom": {"type": "number", "description": "Magnification factor (default 2)."},
+         "path": {"type": "string", "description": "Optional output path."}}}},
+    {"name": "grid_shot", "description": "Overlay a labeled coordinate grid (default every 100px) on a screenshot or crop so positions can be read reliably instead of estimated. Coordinates are unchanged.",
+     "inputSchema": {"type": "object", "properties": {
+         "image": {"type": "string", "description": "Source image; defaults to the most recent one."},
+         "step": {"type": "integer", "description": "Grid spacing in pixels (default 100)."},
+         "path": {"type": "string", "description": "Optional output path."}}}},
     {"name": "screen_info", "description": "Get screen resolution and DPI information.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "activate_window", "description": "Bring a window to the foreground, maximized by default, and bind it as the target so later input re-asserts focus.",
@@ -635,6 +750,8 @@ DISPATCH = {
     "list_windows": list_windows,
     "get_foreground": get_foreground,
     "screenshot": screenshot,
+    "crop_shot": crop_shot,
+    "grid_shot": grid_shot,
     "screen_info": screen_info,
     "activate_window": activate_window,
     "set_target": set_target,
