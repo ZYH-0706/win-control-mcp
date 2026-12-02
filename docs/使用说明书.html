@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>wincontrol 控制台 · 使用说明书</title>
+<style>
+  :root{
+    --bg:#f6f8fb; --card:#ffffff; --ink:#1f2937; --muted:#64748b;
+    --line:#e2e8f0; --brand:#2563eb; --brand2:#3b9dff; --green:#059669;
+    --amber:#d97706; --red:#dc2626; --code:#0f172a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:"Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+    font-size:15px;line-height:1.75}
+  .hero{background:linear-gradient(135deg,#1e3a5f 0%,#2563eb 100%);color:#fff;padding:48px 32px 40px}
+  .hero .inner{max-width:1000px;margin:0 auto}
+  .hero h1{margin:0;font-size:34px;letter-spacing:1px}
+  .hero h1 b{color:#7dd3fc}
+  .hero p{margin:10px 0 0;color:#dbeafe;font-size:16px}
+  .hero .badges{margin-top:18px;display:flex;gap:10px;flex-wrap:wrap}
+  .hero .badge{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.3);
+    padding:5px 12px;border-radius:20px;font-size:13px}
+  .wrap{max-width:1000px;margin:0 auto;padding:32px 24px 60px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:26px 30px;margin-bottom:22px;box-shadow:0 2px 12px rgba(15,23,42,.04)}
+  h2{font-size:22px;margin:0 0 16px;padding-bottom:10px;border-bottom:2px solid var(--brand);
+    color:#1e3a5f;display:flex;align-items:center;gap:10px}
+  h2 .num{background:var(--brand);color:#fff;width:30px;height:30px;border-radius:8px;
+    display:inline-flex;align-items:center;justify-content:center;font-size:15px;flex:none}
+  h3{font-size:17px;margin:22px 0 10px;color:#1e3a5f}
+  p{margin:10px 0}
+  .step{display:flex;gap:14px;align-items:flex-start;margin:14px 0;
+    background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .step .n{background:var(--brand2);color:#fff;width:28px;height:28px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;font-weight:bold;flex:none}
+  .step .txt{flex:1}
+  .step .txt b{color:#1e3a5f}
+  .shot{width:100%;border:1px solid var(--line);border-radius:10px;margin:14px 0;
+    box-shadow:0 4px 16px rgba(15,23,42,.08)}
+  .caption{text-align:center;color:var(--muted);font-size:13px;margin-top:-6px}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+  th{background:#eff6ff;color:#1e3a5f;font-weight:600}
+  tr:nth-child(even) td{background:#fafcff}
+  code{background:#f1f5f9;color:#0f172a;padding:2px 7px;border-radius:5px;
+    font-family:Consolas,Monaco,monospace;font-size:13px}
+  .tip{border-left:4px solid var(--green);background:#f0fdf4;padding:12px 16px;
+    border-radius:0 8px 8px 0;margin:14px 0;color:#166534}
+  .warn{border-left:4px solid var(--amber);background:#fffbeb;padding:12px 16px;
+    border-radius:0 8px 8px 0;margin:14px 0;color:#92400e}
+  .danger{border-left:4px solid var(--red);background:#fef2f2;padding:12px 16px;
+    border-radius:0 8px 8px 0;margin:14px 0;color:#991b1b}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:14px 0}
+  .box{border:1px solid var(--line);border-radius:10px;padding:16px;background:#f8fafc}
+  .box .ic{font-size:22px}
+  .box b{display:block;color:#1e3a5f;margin:6px 0 4px;font-size:15px}
+  .box span{color:var(--muted);font-size:13px}
+  .faq{border:1px solid var(--line);border-radius:10px;margin:12px 0;overflow:hidden}
+  .faq .q{background:#eff6ff;padding:12px 16px;font-weight:600;color:#1e3a5f;cursor:default}
+  .faq .a{padding:12px 16px;color:#374151}
+  .kbd{display:inline-block;background:#1e293b;color:#e2e8f0;border-radius:5px;
+    padding:2px 8px;font-family:Consolas,monospace;font-size:12px}
+  .footer{text-align:center;color:var(--muted);font-size:13px;padding:20px}
+  ul{margin:8px 0;padding-left:22px}
+  li{margin:5px 0}
+  a{color:var(--brand)}
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="inner">
+    <h1><b>wincontrol</b> 控制台 · 使用说明书</h1>
+    <p>让 AI 真正控制你的 Windows 电脑 —— 现在只需点按钮，不用敲一行命令。</p>
+    <div class="badges">
+      <span class="badge">Windows 10 / 11</span>
+      <span class="badge">双击即用</span>
+      <span class="badge">12 个控制工具</span>
+      <span class="badge">数据仅在本机</span>
+      <span class="badge">MIT 开源</span>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <!-- 1 快速开始 -->
+  <div class="card">
+    <h2><span class="num">1</span>三秒上手</h2>
+    <p>这个软件已经装在你的电脑上了，<b>桌面有一个图标</b>，叫「wincontrol 控制台」。</p>
+    <div class="step"><div class="n">1</div><div class="txt"><b>找到桌面图标</b><br>图标是一个蓝色圆角方块，中间一个白色的「W」。它就在你的桌面上。</div></div>
+    <div class="step"><div class="n">2</div><div class="txt"><b>双击它</b><br>会弹出一个黑色命令行窗口（别关它，那是服务在后台运行），紧接着浏览器会自动打开控制面板。</div></div>
+    <div class="step"><div class="n">3</div><div class="txt"><b>开始点按钮</b><br>比如点「📷 截屏并预览」，截图会直接显示在面板里；点「📝 演示：新记事本打字」，会看到一个记事本自动出现并写好字。</div></div>
+    <div class="tip">💡 想关闭软件：直接关掉那个黑色命令行窗口即可。浏览器页面关掉不影响，下次双击图标还是能打开。</div>
+  </div>
+
+  <!-- 2 界面导览 -->
+  <div class="card">
+    <h2><span class="num">2</span>界面长什么样</h2>
+    <img class="shot" src="panel_view.png" alt="控制面板界面">
+    <div class="caption">▲ 控制面板真实界面（深色主题）</div>
+    <table>
+      <tr><th>区域</th><th>作用</th></tr>
+      <tr><td>顶部绿色标签</td><td>实时显示你<b>当前正在用的窗口</b>，每 1.5 秒自动刷新。这是"感知"——AI 控制电脑的第一步。</td></tr>
+      <tr><td>左侧按钮区</td><td>按「感知 / 窗口控制 / 输入控制 / 系统」分组的 12 个工具，点一下就执行。</td></tr>
+      <tr><td>目标窗口下拉框</td><td>列出当前所有窗口。<b>发文字、按快捷键前，先在这里选中目标窗口。</b></td></tr>
+      <tr><td>参数输入区</td><td>填文字内容、快捷键、鼠标坐标、要启动的应用等，供对应按钮使用。</td></tr>
+      <tr><td>执行日志</td><td>记录每一步做了什么、成功还是失败，方便你核对。</td></tr>
+    </table>
+  </div>
+
+  <!-- 3 按钮详解 -->
+  <div class="card">
+    <h2><span class="num">3</span>每个按钮怎么用</h2>
+
+    <h3>🔍 感知类 —— 先看清楚再动手</h3>
+    <div class="grid">
+      <div class="box"><div class="ic">📷</div><b>截屏并预览</b><span>拍下整个屏幕，直接显示在面板里。不用再去找图片文件。</span></div>
+      <div class="box"><div class="ic">🪟</div><b>刷新窗口列表</b><span>重新扫描电脑上开着的窗口，更新上方下拉框。</span></div>
+      <div class="box"><div class="ic">ℹ️</div><b>屏幕信息</b><span>查看屏幕分辨率，日志里会显示宽度高度。</span></div>
+    </div>
+
+    <h3>🪟 窗口控制类</h3>
+    <div class="grid">
+      <div class="box"><div class="ic">🎯</div><b>激活选中窗口</b><span>把下拉框里选中的窗口切到最前面。相当于用鼠标点任务栏图标。</span></div>
+      <div class="box"><div class="ic">📝</div><b>演示：新记事本打字</b><span>最安全的体验按钮：自动开一个<b>全新</b>记事本，写入中英文，绝不碰你已打开的文件。</span></div>
+      <div class="box"><div class="ic">❌</div><b>关闭选中窗口</b><span>关闭目标窗口，会先弹确认框。<span style="color:var(--red)">未保存内容可能丢失</span>。</span></div>
+    </div>
+
+    <h3>⌨️ 输入控制类 —— 操作前先选目标窗口</h3>
+    <div class="grid">
+      <div class="box"><div class="ic">⌨️</div><b>发送文字</b><span>把「文字内容」框里的话，输入到选中的窗口。<b>支持中文</b>。</span></div>
+      <div class="box"><div class="ic">🔑</div><b>执行快捷键</b><span>在目标窗口按下组合键，如 <code>ctrl+s</code> 保存、<code>ctrl+z</code> 撤销。</span></div>
+      <div class="box"><div class="ic">🖱️</div><b>鼠标点击</b><span>点击屏幕上坐标 (X, Y) 的位置。左下角是 (0,0)。</span></div>
+      <div class="box"><div class="ic">↕️</div><b>滚动滚轮</b><span>在 (X, Y) 处滚动。正数向上，负数向下。</span></div>
+    </div>
+
+    <h3>🚀 系统类</h3>
+    <div class="grid">
+      <div class="box"><div class="ic">🚀</div><b>启动应用</b><span>输入程序名打开它，如 <code>notepad.exe</code>（记事本）、<code>calc</code>（计算器）。</span></div>
+    </div>
+  </div>
+
+  <!-- 4 实战场景 -->
+  <div class="card">
+    <h2><span class="num">4</span>三个实战小例子</h2>
+
+    <h3>例子 A · 让电脑自动写一段话</h3>
+    <div class="step"><div class="n">1</div><div class="txt">点「🚀 启动应用」，参数框填 <code>notepad.exe</code>，记事本就打开了。</div></div>
+    <div class="step"><div class="n">2</div><div class="txt">点「🪟 刷新窗口列表」，在下拉框选中刚打开的记事本。</div></div>
+    <div class="step"><div class="n">3</div><div class="txt">在「文字内容」框输入你想写的话，点「⌨️ 发送文字」。</div></div>
+    <div class="step"><div class="n">4</div><div class="txt">在「快捷键」框填 <code>ctrl+s</code>，点「🔑 执行快捷键」保存。搞定。</div></div>
+
+    <h3>例子 B · 先存个档再关窗口</h3>
+    <div class="step"><div class="n">1</div><div class="txt">在下拉框选中你要操作的窗口（比如某个文档）。</div></div>
+    <div class="step"><div class="n">2</div><div class="txt">点「🔑 执行快捷键」，快捷键填 <code>ctrl+s</code> —— 内容先保存。</div></div>
+    <div class="step"><div class="n">3</div><div class="txt">再点「❌ 关闭选中窗口」，确认后安全关闭。</div></div>
+
+    <h3>例子 C · 看看屏幕上现在有什么</h3>
+    <div class="step"><div class="n">1</div><div class="txt">点「📷 截屏并预览」，整张屏幕截图立刻出现在面板下方。</div></div>
+    <div class="step"><div class="n">2</div><div class="txt">顶部绿标签告诉你当前前台是谁，下拉框列出所有窗口。</div></div>
+  </div>
+
+  <!-- 5 安全须知 -->
+  <div class="card">
+    <h2><span class="num">5</span>安全须知（重要）</h2>
+    <div class="danger">⚠️ <b>这个软件能真实操作你的电脑</b>——打字、按键、关窗口都会真的发生。它不会"模拟演示"，是动真格的。</div>
+    <ul>
+      <li><b>发文字 / 按快捷键前，一定先确认顶部绿标签和下拉框选中的是正确窗口。</b>软件会自动激活目标窗口再操作，选错就会打错地方。</li>
+      <li>「❌ 关闭窗口」有确认弹窗，但仍可能丢失未保存内容，谨慎使用。</li>
+      <li>这个软件<b>故意不做</b>删除文件、改注册表、跑 PowerShell 这类高危操作，所以误用也不会删你数据。</li>
+      <li>建议第一次用「📝 演示：新记事本打字」练手——它只碰新开的空白记事本，不碰你已有的文件。</li>
+      <li>服务只监听 <code>127.0.0.1</code>（本机），<b>不联网、不上传任何数据</b>。</li>
+    </ul>
+  </div>
+
+  <!-- 6 常见问题 -->
+  <div class="card">
+    <h2><span class="num">6</span>常见问题</h2>
+
+    <div class="faq"><div class="q">Q：双击图标后，浏览器没自动打开？</div>
+      <div class="a">看有没有黑色命令行窗口弹出。有的话，手动打开浏览器访问 <code>http://127.0.0.1:8765</code> 即可。没弹窗口可能是 Python 环境异常。</div></div>
+
+    <div class="faq"><div class="q">Q：提示端口被占用 / 打不开？</div>
+      <div class="a">软件会自动换端口（8765、8766…）。以命令行窗口里显示的网址为准，比如 <code>http://127.0.0.1:8766</code>。</div></div>
+
+    <div class="faq"><div class="q">Q：点「发送文字」没反应？</div>
+      <div class="a">检查两件事：① 上方下拉框是否选中了目标窗口；② 「文字内容」框是否填了字。日志区会写明原因。</div></div>
+
+    <div class="faq"><div class="q">Q：中文输入乱码或没输入？</div>
+      <div class="a">中文是通过剪贴板粘贴实现的，输入时别再手动按 Ctrl+V 干扰。用完会恢复你原来的剪贴板内容。</div></div>
+
+    <div class="faq"><div class="q">Q：怎么彻底关掉这个软件？</div>
+      <div class="a">关掉启动时弹出的黑色命令行窗口即可；或者在任务管理器结束 <code>pythonw.exe</code> 进程。浏览器页面可以随意开关。</div></div>
+
+    <div class="faq"><div class="q">Q：能在别的电脑用吗？</div>
+      <div class="a">能。从 GitHub 克隆项目，装好 Python 和 Pillow，运行 <code>python create_shortcut.py</code> 就会在桌面生成同样的图标。</div></div>
+  </div>
+
+  <!-- 7 给开发者 -->
+  <div class="card">
+    <h2><span class="num">7</span>给爱折腾的你</h2>
+    <p>这个控制面板只是"皮"，真正的能力在底层——它是一个标准 <b>MCP Server</b>，可以让 AI（Claude、Codex、Gemini CLI 等）直接调用这 12 个工具来控制电脑。</p>
+    <ul>
+      <li>项目地址：<a href="https://github.com/ZYH-0706/win-control-mcp">github.com/ZYH-0706/win-control-mcp</a></li>
+      <li>协议：MIT，可自由使用和修改</li>
+      <li>技术：Python 标准库 + Pillow，用 ctypes 直接调 Windows API，无 pyautogui / pywin32 重依赖</li>
+      <li>命令行也想试试？<code>python -m wincontrol.cli list</code> 列出窗口，<code>python -m wincontrol.cli fg</code> 看前台</li>
+    </ul>
+    <div class="tip">💡 面板上的每个按钮，调用的就是 AI 通过 MCP 调用的同一套函数。你在面板上验证过的操作，AI 也能做。</div>
+  </div>
+
+  <div class="footer">wincontrol 控制台 · 使用说明书 · 2026</div>
+</div>
+
+</body>
+</html>

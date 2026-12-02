@@ -6,6 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
+📖 **中文使用说明书**：[docs/使用说明书.html](docs/使用说明书.html)（含界面截图、每个按钮用法、实战例子、安全须知、FAQ）
+
 ## 为什么做这个
 
 让 LLM 控制电脑时，最常翻车的地方不是"模型不够聪明"，而是：
