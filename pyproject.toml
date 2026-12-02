@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wincontrol"
+version = "0.1.0"
+description = "A lightweight Windows computer-use MCP server"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ZYH-0706" }]
+dependencies = ["Pillow>=9.0"]
+
+[project.scripts]
+wincontrol = "wincontrol.cli:main"
+wincontrol-server = "wincontrol.server:main"
+
+[tool.setuptools]
+packages = ["wincontrol"]

@@ -1,0 +1,110 @@
+# wincontrol
+
+> A lightweight, open-source Windows computer-use MCP server.
+> 让 AI 真正控制 Windows 电脑——最小依赖，句柄优先，可审计。
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+
+## 为什么做这个
+
+让 LLM 控制电脑时，最常翻车的地方不是"模型不够聪明"，而是：
+
+1. **界面状态漂移** —— 你照着 1 秒前的截图点击，前台窗口已经换了。
+2. **坐标 vs 分辨率** —— 高 DPI 屏幕上，截图是物理像素，鼠标 API 用逻辑像素，点击全部偏移。
+3. **依赖太重** —— pyautogui / pywin32 装一堆东西，还经常和用户的 Python 环境打架。
+
+`wincontrol` 针对这三点做了设计：
+
+- **每次操作前重新感知**（`get_foreground` / `list_windows`），绝不依赖历史截图。
+- **句柄优先**：用 HWND 定位窗口（`activate_window`），而不是盲点坐标。
+- **进程级 DPI 感知**：启动时调用 `SetProcessDpiAwareness`，让鼠标坐标和截图像素对齐。
+- **最小依赖**：只用 Python 标准库 + Pillow，不需要 pyautogui / pywin32。
+
+## 功能
+
+| 类别 | 工具 |
+|------|------|
+| 感知 | `list_windows`、`get_foreground`、`screenshot`、`screen_info` |
+| 窗口控制 | `activate_window`、`close_window` |
+| 鼠标 | `move`、`click`、`scroll` |
+| 键盘 | `hotkey`、`type_text`（支持中文等 Unicode） |
+| 应用 | `launch_app` |
+
+共 12 个 MCP 工具，覆盖日常桌面自动化所需。
+
+## 安装
+
+```bash
+git clone https://github.com/ZYH-0706/win-control-mcp.git
+cd win-control-mcp
+pip install -r requirements.txt   # 仅 Pillow
+```
+
+需要 Windows 10 / 11，Python 3.10+。
+
+## 作为 MCP Server 使用
+
+### Claude Desktop / Codex / Gemini CLI
+
+在对应配置里加入（把路径换成你的实际路径）：
+
+```json
+{
+  "mcpServers": {
+    "wincontrol": {
+      "command": "python",
+      "args": ["-m", "wincontrol.server"],
+      "cwd": "C:\\path\\to\\win-control-mcp"
+    }
+  }
+}
+```
+
+配置后重启客户端，`wincontrol` 会出现在工具列表里。
+
+### WorkBuddy / Claude Code
+
+```bash
+claude mcp add --transport stdio wincontrol -- python -m wincontrol.server
+```
+
+## 直接用 CLI 测试
+
+```bash
+python -m wincontrol.cli list              # 列出所有窗口
+python -m wincontrol.cli fg                # 当前前台窗口
+python -m wincontrol.cli info              # 屏幕信息
+python -m wincontrol.cli shot              # 截图
+python -m wincontrol.cli activate "Edge"   # 按标题激活窗口
+python -m wincontrol.cli click 100 200     # 点击
+python -m wincontrol.cli hotkey ctrl+s     # 快捷键
+python -m wincontrol.cli type "你好"       # 输入中文
+```
+
+## 端到端演示
+
+```bash
+python examples/demo.py
+```
+
+演示完整闭环：**感知 → 决策 → 执行 → 验证**。会自动打开记事本、写入中英双语内容、截图存为 `demo_result.png`。
+
+## 给 Agent 的使用建议
+
+1. **先感知再行动**：任何点击/输入前，先调 `get_foreground` 确认目标窗口。
+2. **句柄优先**：能用 `activate_window` 就别用坐标点击。
+3. **截图落盘再看**：`screenshot` 返回文件路径，用视觉工具读取，别让 base64 撑爆上下文。
+4. **危险操作要确认**：`close_window` 会关闭窗口，执行前确认标题匹配。
+
+## 安全
+
+- 本工具以当前用户权限运行，可执行鼠标/键盘/窗口操作。
+- 不包含 PowerShell、注册表、文件系统删除等高危工具（有意设计）。
+- `type_text` 会向**当前前台窗口**输入文字。执行前务必用 `get_foreground` 确认目标，否则可能把内容打进用户已有的文档。
+- `examples/demo.py` 刻意只操作**新启动**的记事本实例，避免误改用户已打开的文件。
+- 建议在测试环境或你本人监督下使用。
+
+## License
+
+MIT © 2026 ZYH-0706

@@ -1,0 +1,97 @@
+"""MCP stdio server for wincontrol.
+
+Implements the Model Context Protocol JSON-RPC 2.0 handshake over stdin/stdout:
+  initialize -> notifications/initialized -> tools/list -> tools/call
+
+No external MCP SDK required. Safe to pipe from any MCP client.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import traceback
+from typing import Any
+
+from .core import TOOL_DEFS, call_tool
+
+PROTOCOL_VERSION = "2025-06-18"
+SERVER_INFO = {"name": "wincontrol", "version": "0.1.0"}
+
+
+def _send(msg: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def _result(id_: Any, value: Any) -> None:
+    _send({"jsonrpc": "2.0", "id": id_, "result": value})
+
+
+def _error(id_: Any, code: int, message: str) -> None:
+    _send({"jsonrpc": "2.0", "id": id_,
+           "error": {"code": code, "message": message}})
+
+
+def handle(msg: dict[str, Any]) -> None:
+    method = msg.get("method")
+    id_ = msg.get("id")
+    params = msg.get("params", {}) or {}
+
+    if method == "initialize":
+        _result(id_, {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": SERVER_INFO,
+            "instructions": (
+                "Windows desktop control. ALWAYS call get_foreground and "
+                "list_windows before acting — the active window can change "
+                "between calls. Prefer activate_window by HWND over clicking "
+                "coordinates. Screenshot saves to a file; inspect it with "
+                "your vision tool."
+            ),
+        })
+    elif method in ("notifications/initialized", "initialized"):
+        pass  # notification, no reply
+    elif method == "tools/list":
+        _result(id_, {"tools": TOOL_DEFS})
+    elif method == "tools/call":
+        name = params.get("name")
+        args = params.get("arguments", {}) or {}
+        try:
+            value = call_tool(name, args)
+            _result(id_, {"content": [{
+                "type": "text",
+                "text": json.dumps(value, ensure_ascii=False),
+            }], "isError": False})
+        except Exception as e:  # noqa: BLE001
+            detail = traceback.format_exc(limit=3)
+            _result(id_, {"content": [{
+                "type": "text",
+                "text": f"ERROR: {e}\n{detail}",
+            }], "isError": True})
+    elif method == "ping":
+        _result(id_, {})
+    elif method == "shutdown":
+        _result(id_, None)
+        sys.exit(0)
+    elif id_ is not None:
+        _error(id_, -32601, f"Method not found: {method}")
+
+
+def main() -> None:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+            handle(msg)
+        except json.JSONDecodeError as e:
+            _error(None, -32700, f"Parse error: {e}")
+        except Exception as e:  # noqa: BLE001
+            _error(None, -32603, f"Internal error: {e}")
+
+
+if __name__ == "__main__":
+    main()
