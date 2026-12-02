@@ -477,7 +477,7 @@ def ui_status(window: Any | None = None) -> dict[str, Any]:
         return base
     try:
         t0 = time.time()
-        r = ui_tree(window, depth=3, max_nodes=200)
+        r = ui_tree(window, depth=5, max_nodes=400)
         n = r["nodes"]
         # "Usable" means named *controls* — not just a window and two panes.
         # A self-drawn UI still reports its window/pane shells, which would
