@@ -8,6 +8,37 @@
 
 📖 **中文使用说明书**：[docs/使用说明书.html](docs/使用说明书.html)（含界面截图、每个按钮用法、实战例子、安全须知、FAQ）
 
+## 🆕 常驻后台 Daemon（实时交互 + 鼠标仲裁 + 无截图读取）
+
+v0.2 新增一个**常驻后台服务**，把"一次性命令"升级成"实时可控的 AI 操作底座"：
+
+- **后台常驻**：`pythonw -m wincontrol.daemon`，无控制台窗口，开机可自启。
+- **实时交互**：面板通过事件流实时显示 AI 在做什么；可随时提交命令、提交多步任务、**一键中断**。
+- **鼠标仲裁**（不抢鼠标的核心）：
+  - 读操作（列窗口 / 读文件 / 截屏）**完全不碰鼠标**；
+  - 写操作（点击 / 移动 / 输入）在你正在动鼠标时**自动让位**——检测到你移动光标超过 3px，`idle_threshold`（默认 0.8 秒）内 AI 不碰鼠标；
+  - 全局急停热键 **Ctrl+Alt+Shift+Backspace**，一键暂停所有写操作。
+- **无截图读取**：`read_document` 直接解析 pptx/docx/xlsx 的 XML，**不截屏、不切窗口、不碰鼠标**——一条命令读完整份 PPT 的所有页。
+- **可审计**：每一步操作都进事件流，带时间戳和结果。
+
+启动（Windows）：
+```
+双击 启动后台服务.bat      # 后台启动 + 自动打开面板
+双击 停止后台服务.bat      # 停止
+```
+面板地址：`http://127.0.0.1:8766/panel`
+
+API（任何语言都能调）：
+```
+GET  /state              # daemon + 仲裁状态
+GET  /events?since=N     # 实时事件流（增量）
+POST /command            # {"tool":"read_document","args":{"path":"..."}}
+POST /task               # {"name":"...","steps":[{"tool":..,"args":..}]}
+POST /interrupt          # 中断当前任务
+POST /pause | /resume    # 急停 / 恢复
+POST /config             # {"enabled":true,"idle_threshold":0.8}
+```
+
 ## 为什么做这个
 
 让 LLM 控制电脑时，最常翻车的地方不是"模型不够聪明"，而是：
@@ -32,8 +63,9 @@
 | 鼠标 | `move`、`click`、`scroll` |
 | 键盘 | `hotkey`、`type_text`（支持中文等 Unicode） |
 | 应用 | `launch_app` |
+| 无截图读取 | `read_document`（pptx/docx/xlsx）、`search_files` |
 
-共 12 个 MCP 工具，覆盖日常桌面自动化所需。
+共 14 个工具，覆盖日常桌面自动化 + 后台文件读取。
 
 ## 安装
 

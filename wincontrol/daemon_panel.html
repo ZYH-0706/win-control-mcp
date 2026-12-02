@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>wincontrol daemon · 实时控制</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Microsoft YaHei", sans-serif; background: #0d1117; color: #e6edf3; min-height: 100vh; }
+  header { background: #161b22; border-bottom: 1px solid #30363d; padding: 16px 28px; display:flex; align-items:center; justify-content:space-between; }
+  header h1 { font-size: 19px; color: #58a6ff; }
+  .badge { padding: 4px 12px; border-radius: 14px; font-size: 12px; background: #1a3a2a; color: #3fb950; border: 1px solid #2ea043; }
+  .badge.paused { background: #3d1d1d; color: #f85149; border-color: #da3633; }
+  .grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 18px; padding: 20px 28px; max-width: 1400px; margin: 0 auto; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 18px; }
+  .card h2 { font-size: 14px; color: #79c0ff; margin-bottom: 14px; text-transform: uppercase; letter-spacing: 1px; }
+  .stat { display:grid; grid-template-columns: repeat(3,1fr); gap: 10px; margin-bottom: 12px; }
+  .stat div { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 10px; text-align:center; }
+  .stat b { display:block; font-size: 20px; color: #58a6ff; }
+  .stat span { font-size: 11px; color: #8b949e; }
+  .row { display:flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  button { background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-size: 13px; }
+  button:hover { background: #30363d; border-color: #58a6ff; }
+  button.danger { background: #3d1d1d; border-color: #da3633; color: #f85149; }
+  button.danger:hover { background: #da3633; color: #fff; }
+  input, select, textarea { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: inherit; }
+  input:focus, textarea:focus, select:focus { outline: none; border-color: #58a6ff; }
+  textarea { width: 100%; min-height: 70px; resize: vertical; }
+  .toolbar { display:flex; gap: 8px; margin-bottom: 10px; }
+  .toolbar input { flex: 1; }
+  #events { background:#0d1117; border:1px solid #30363d; border-radius:8px; padding: 12px; height: 420px; overflow-y:auto; font-family: Consolas, monospace; font-size: 12px; line-height: 1.7; }
+  .ev { padding: 2px 0; border-bottom: 1px solid #21262d; }
+  .ev .ts { color:#6e7681; }
+  .ev .kind { display:inline-block; min-width: 62px; font-weight:bold; }
+  .ev.info .kind { color:#58a6ff; }
+  .ev.result .kind { color:#3fb950; }
+  .ev.error .kind { color:#f85149; }
+  .ev.task .kind, .ev.task_start .kind, .ev.task_done .kind { color:#d2a8ff; }
+  .ev.interrupt .kind, .ev.pause .kind { color:#f85149; }
+  .ev.daemon .kind { color:#79c0ff; }
+  .ev pre { margin: 4px 0 0 8px; color:#8b949e; white-space:pre-wrap; word-break:break-all; max-height: 120px; overflow:auto; }
+  .progress { background:#0d1117; border:1px solid #30363d; border-radius:6px; padding:10px; margin-top:10px; font-size:12px; }
+  .progress .bar { height:6px; background:#21262d; border-radius:3px; margin-top:8px; overflow:hidden; }
+  .progress .bar i { display:block; height:100%; width:0; background:#58a6ff; transition:width .3s; }
+  label { font-size:12px; color:#8b949e; }
+  .hint { font-size:11px; color:#6e7681; margin-top:6px; }
+  .toggle { display:flex; align-items:center; gap:8px; font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>wincontrol daemon · 实时控制</h1>
+  <div>
+    <span class="badge" id="statusBadge">连接中…</span>
+    <button class="danger" id="estop" style="margin-left:10px;">急停 Ctrl+Alt+Shift+Backspace</button>
+  </div>
+</header>
+
+<div class="grid">
+  <div>
+    <div class="card">
+      <h2>运行状态</h2>
+      <div class="stat">
+        <div><b id="sWrites">0</b><span>写操作</span></div>
+        <div><b id="sReads">0</b><span>读操作</span></div>
+        <div><b id="sBlocked">0</b><span>已拦截</span></div>
+      </div>
+      <div class="toggle"><input type="checkbox" id="arbEnabled" checked><label for="arbEnabled">启用鼠标仲裁（你动鼠标时 AI 让位）</label></div>
+      <div class="row"><label>用户空闲阈值</label><input type="number" id="idleThreshold" value="0.8" step="0.1" min="0" style="width:70px;"><label>秒</label><button id="applyCfg">应用</button></div>
+      <div class="progress">
+        <div>当前任务：<b id="curTask">空闲</b></div>
+        <div>当前步骤：<span id="curStep">—</span></div>
+        <div class="bar"><i id="progBar"></i></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:18px;">
+      <h2>单条命令</h2>
+      <div class="toolbar">
+        <select id="toolSel" style="width:190px;"></select>
+        <input id="toolArgs" placeholder='{"path":"..."} 或留空'>
+        <button id="sendCmd">执行</button>
+      </div>
+      <div class="hint">读类工具（read_document / screenshot / list_windows）不碰鼠标；写类工具经过仲裁。</div>
+    </div>
+
+    <div class="card" style="margin-top:18px;">
+      <h2>多步任务（可中断）</h2>
+      <textarea id="taskSteps" placeholder='[{"tool":"launch_app","args":{"target":"notepad.exe"}},{"tool":"type_text","args":{"text":"Hello"}}]'></textarea>
+      <div class="row">
+        <input id="taskName" placeholder="任务名" value="演示任务" style="flex:1;">
+        <button id="sendTask">提交任务</button>
+        <button id="interruptTask">中断</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>实时事件流</h2>
+    <div id="events"></div>
+  </div>
+</div>
+
+<script>
+const API = '';
+let lastSeq = 0;
+let paused = false;
+
+function $(id){ return document.getElementById(id); }
+
+async function loadTools(){
+  const r = await fetch(API+'/tools').then(x=>x.json());
+  const sel = $('toolSel');
+  sel.innerHTML = r.tools.map(t=>`<option value="${t.name}">${t.name}</option>`).join('');
+}
+
+function esc(s){ return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+async function poll(){
+  try {
+    const d = await fetch(API+'/events?since='+lastSeq).then(x=>x.json());
+    if(d.events && d.events.length){
+      const box = $('events');
+      for(const e of d.events){
+        lastSeq = Math.max(lastSeq, e.seq);
+        const div = document.createElement('div');
+        div.className = 'ev '+e.kind;
+        const ts = new Date(e.t*1000).toLocaleTimeString('zh-CN',{hour12:false});
+        let extra = '';
+        if(e.result && e.result.result){
+          const txt = JSON.stringify(e.result.result);
+          extra = '<pre>'+esc(txt.length>600?txt.slice(0,600)+'…':txt)+'</pre>';
+        }
+        if(e.error) extra = '<pre>'+esc(e.error)+'</pre>';
+        div.innerHTML = `<span class="ts">${ts}</span> <span class="kind">${esc(e.kind)}</span> ${esc(e.message)}${extra}`;
+        box.appendChild(div);
+      }
+      box.scrollTop = box.scrollHeight;
+    }
+    const st = await fetch(API+'/state').then(x=>x.json());
+    $('sWrites').textContent = st.writes;
+    $('sReads').textContent = st.reads;
+    $('sBlocked').textContent = st.blocked;
+    $('curTask').textContent = st.current_task || '空闲';
+    $('curStep').textContent = st.current_step || '—';
+    $('progBar').style.width = st.running ? '60%' : '0%';
+    paused = st.paused;
+    const badge = $('statusBadge');
+    badge.textContent = st.paused ? '已暂停' : (st.running ? '任务执行中' : '运行中');
+    badge.className = 'badge' + (st.paused ? ' paused' : '');
+  } catch(e){}
+  setTimeout(poll, 600);
+}
+
+$('sendCmd').onclick = async ()=>{
+  const tool = $('toolSel').value;
+  let args = {};
+  try { args = $('toolArgs').value.trim() ? JSON.parse($('toolArgs').value) : {}; }
+  catch(e){ alert('参数不是合法 JSON'); return; }
+  await fetch(API+'/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tool,args})});
+};
+
+$('sendTask').onclick = async ()=>{
+  let steps;
+  try { steps = JSON.parse($('taskSteps').value); }
+  catch(e){ alert('步骤不是合法 JSON 数组'); return; }
+  await fetch(API+'/task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('taskName').value,steps})});
+};
+
+$('interruptTask').onclick = ()=> fetch(API+'/interrupt',{method:'POST'});
+$('estop').onclick = async ()=>{
+  await fetch(API+(paused?'/resume':'/pause'),{method:'POST'});
+};
+$('applyCfg').onclick = async ()=>{
+  await fetch(API+'/config',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({enabled:$('arbEnabled').checked, idle_threshold:parseFloat($('idleThreshold').value)})});
+};
+
+loadTools();
+poll();
+</script>
+</body>
+</html>
