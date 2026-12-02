@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>wincontrol 控制台</title>
+<style>
+  :root {
+    --bg: #0f1720;
+    --panel: #18232f;
+    --panel2: #1f2d3b;
+    --line: #2b3d4f;
+    --text: #e6edf3;
+    --muted: #8fa3b8;
+    --accent: #3b9dff;
+    --accent2: #2563eb;
+    --green: #34d399;
+    --red: #f87171;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+    font-size: 14px; line-height: 1.5;
+  }
+  header {
+    padding: 20px 28px 16px; border-bottom: 1px solid var(--line);
+    background: linear-gradient(135deg, #16283a 0%, #0f1720 100%);
+  }
+  h1 { margin: 0; font-size: 22px; letter-spacing: .5px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .live {
+    margin-top: 12px; display: inline-flex; align-items: center; gap: 8px;
+    background: rgba(52,211,153,.1); border: 1px solid rgba(52,211,153,.3);
+    color: var(--green); padding: 6px 12px; border-radius: 6px; font-size: 12px;
+    max-width: 100%; overflow: hidden;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; animation: pulse 1.8s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .wrap { display: grid; grid-template-columns: 320px 1fr; gap: 18px; padding: 20px 28px 28px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 13px; color: var(--accent); font-weight: 600; letter-spacing: .5px; }
+  .btn {
+    display: block; width: 100%; text-align: left; cursor: pointer;
+    background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 7px; padding: 10px 13px; margin-bottom: 8px; font-size: 13px;
+    transition: .15s; font-family: inherit;
+  }
+  .btn:hover { background: #273a4d; border-color: var(--accent); transform: translateX(2px); }
+  .btn:active { transform: translateX(0); }
+  .btn .ico { display: inline-block; width: 22px; }
+  .btn.danger:hover { border-color: var(--red); background: #3a2429; }
+  label { display: block; color: var(--muted); font-size: 12px; margin: 10px 0 4px; }
+  input, select {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: inherit; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .log {
+    background: #0a1017; border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px; height: 300px; overflow-y: auto; font-family: Consolas, monospace;
+    font-size: 12px; color: #b8c7d6; white-space: pre-wrap; word-break: break-all;
+  }
+  .log .t { color: #5c7288; }
+  .log .ok { color: var(--green); }
+  .log .err { color: var(--red); }
+  .log .info { color: var(--accent); }
+  .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .small-btn {
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 5px; padding: 4px 10px; cursor: pointer; font-size: 11px; font-family: inherit;
+  }
+  .small-btn:hover { color: var(--text); border-color: var(--accent); }
+  .preview { margin-top: 12px; }
+  .preview img { width: 100%; border: 1px solid var(--line); border-radius: 6px; display: none; }
+  .hint { color: var(--muted); font-size: 11px; margin-top: 8px; line-height: 1.6; }
+  .tag { display:inline-block; background: rgba(59,157,255,.15); color: var(--accent); border-radius: 4px; padding: 1px 6px; font-size: 11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span>wincontrol</span> 控制台</h1>
+  <div class="sub">AI 电脑控制 · 每个按钮调用的正是 MCP 工具 · 数据只在本机流转</div>
+  <div class="live"><span class="dot"></span><span id="fg">正在检测前台窗口…</span></div>
+</header>
+
+<div class="wrap">
+  <!-- 左栏：工具按钮 -->
+  <div>
+    <div class="card">
+      <h2>感知</h2>
+      <button class="btn" onclick="run('screenshot')"><span class="ico">📷</span>截屏并预览</button>
+      <button class="btn" onclick="refreshWindows()"><span class="ico">🪟</span>刷新窗口列表</button>
+      <button class="btn" onclick="run('screen_info')"><span class="ico">ℹ️</span>屏幕信息</button>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>窗口控制</h2>
+      <button class="btn" onclick="run('activate_window')"><span class="ico">🎯</span>激活选中窗口</button>
+      <button class="btn" onclick="demo()"><span class="ico">📝</span>演示：新记事本打字</button>
+      <button class="btn danger" onclick="closeWindow()"><span class="ico">❌</span>关闭选中窗口</button>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>输入控制</h2>
+      <button class="btn" onclick="run('type_text')"><span class="ico">⌨️</span>发送文字</button>
+      <button class="btn" onclick="run('hotkey')"><span class="ico">🔑</span>执行快捷键</button>
+      <button class="btn" onclick="run('click')"><span class="ico">🖱️</span>鼠标点击</button>
+      <button class="btn" onclick="run('scroll')"><span class="ico">↕️</span>滚动滚轮</button>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>系统</h2>
+      <button class="btn" onclick="run('launch_app')"><span class="ico">🚀</span>启动应用</button>
+    </div>
+  </div>
+
+  <!-- 右栏：参数 + 日志 -->
+  <div>
+    <div class="card">
+      <h2>操作目标与参数</h2>
+      <label>目标窗口（操作前先选中）</label>
+      <select id="target"></select>
+      <label>文字内容（发送文字用）</label>
+      <input id="text" value="Hello from wincontrol 控制台！" />
+      <label>快捷键（执行快捷键用）</label>
+      <input id="hotkey" value="ctrl+s" />
+      <div class="row2">
+        <div><label>坐标 X</label><input id="x" value="960" type="number"></div>
+        <div><label>坐标 Y</label><input id="y" value="540" type="number"></div>
+      </div>
+      <div class="row2">
+        <div><label>滚动量（正上负下）</label><input id="amount" value="3" type="number"></div>
+        <div><label>启动应用</label><input id="app" value="notepad.exe"></div>
+      </div>
+      <div class="hint">
+        提示：<span class="tag">发送文字</span> / <span class="tag">快捷键</span> 会先自动激活选中的目标窗口，再执行操作，避免打错地方。
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="bar">
+        <h2 style="margin:0">执行日志</h2>
+        <button class="small-btn" onclick="document.getElementById('log').innerHTML=''">清空</button>
+      </div>
+      <div class="log" id="log"></div>
+      <div class="preview"><img id="shot" alt="截图预览"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let windowMap = {};
+
+function log(msg, kind='info') {
+  const t = new Date().toLocaleTimeString('zh-CN', {hour12:false});
+  const el = document.createElement('div');
+  el.innerHTML = `<span class="t">[${t}]</span> <span class="${kind}">${msg}</span>`;
+  $('log').appendChild(el);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+async function api(tool, args={}, silent=false) {
+  try {
+    const r = await fetch('/api/call', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({tool, args})
+    });
+    const d = await r.json();
+    if (!silent) {
+      if (d.ok) log(`✓ ${tool} → ${JSON.stringify(d.result)}`, 'ok');
+      else log(`✗ ${tool} → ${d.error}`, 'err');
+    }
+    return d;
+  } catch(e) {
+    if (!silent) log(`✗ 请求失败：${e}`, 'err');
+    return {ok:false, error:String(e)};
+  }
+}
+
+function hwnd() { return windowMap[$('target').value]; }
+
+async function refreshWindows() {
+  const d = await api('list_windows', {}, true);
+  windowMap = {};
+  if (d.ok) {
+    const opts = d.result.windows
+      .filter(w => !w.title.includes('wincontrol 控制台'))
+      .map(w => {
+        const label = `${w.hwnd}  ${w.title.slice(0, 70)}`;
+        windowMap[label] = w.hwnd;
+        return label;
+      });
+    $('target').innerHTML = opts.map(o => `<option>${escapeHtml(o)}</option>`).join('');
+    log(`✓ 窗口列表已刷新：${opts.length} 个窗口`, 'ok');
+  } else {
+    log(`✗ 刷新失败：${d.error}`, 'err');
+  }
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function run(tool) {
+  let args = {};
+  if (tool === 'screenshot') {
+    args = {path: `E:/WorkBuddy/2026-12-02-18-24-56/win-control-mcp/shots/panel_${Date.now()}.png`, max_width: 2000};
+    const d = await api(tool, args);
+    if (d.ok) {
+      const name = d.result.path.split(/[\\/]/).pop();
+      $('shot').src = '/image/' + encodeURIComponent(name) + '?t=' + Date.now();
+      $('shot').style.display = 'block';
+    }
+    return;
+  }
+  if (tool === 'activate_window' || tool === 'close_window') {
+    if (!hwnd()) { log('请先选中目标窗口', 'err'); return; }
+    args = {window: hwnd()};
+    if (tool === 'close_window' && !confirm('确定关闭选中的窗口？未保存内容可能丢失。')) return;
+  }
+  if (tool === 'type_text') {
+    if (!hwnd()) { log('请先选中目标窗口', 'err'); return; }
+    await api('activate_window', {window: hwnd()}, true);
+    args = {text: $('text').value};
+  }
+  if (tool === 'hotkey') {
+    if (!hwnd()) { log('请先选中目标窗口', 'err'); return; }
+    await api('activate_window', {window: hwnd()}, true);
+    args = {combo: $('hotkey').value};
+  }
+  if (tool === 'click') args = {x: +$('x').value, y: +$('y').value};
+  if (tool === 'scroll') args = {x: +$('x').value, y: +$('y').value, amount: +$('amount').value};
+  if (tool === 'launch_app') args = {target: $('app').value};
+  await api(tool, args);
+  if (tool === 'launch_app') setTimeout(refreshWindows, 1000);
+}
+
+async function closeWindow() { await run('close_window'); }
+
+async function demo() {
+  log('开始演示：打开全新记事本并写入中英文…', 'info');
+  const before = await api('list_windows', {}, true);
+  const existing = new Set(before.ok ? before.result.windows.filter(w => /notepad|记事本/i.test(w.title)).map(w => w.hwnd) : []);
+  await api('launch_app', {target: 'notepad.exe'}, true);
+  await new Promise(r => setTimeout(r, 1800));
+  const after = await api('list_windows', {}, true);
+  if (!after.ok) { log('检测窗口失败', 'err'); return; }
+  const fresh = after.result.windows.find(w => /notepad|记事本/i.test(w.title) && !existing.has(w.hwnd));
+  if (!fresh) { log('未检测到新记事本窗口', 'err'); return; }
+  await api('activate_window', {window: fresh.hwnd}, true);
+  const r = await api('type_text', {text: 'Hello from wincontrol MCP!\n这是从浏览器控制台发出的演示。'});
+  log(`✓ 演示完成：${fresh.title}（${fresh.hwnd}）`, 'ok');
+  refreshWindows();
+}
+
+async function tick() {
+  const d = await api('get_foreground', {}, true);
+  if (d.ok) $('fg').textContent = `当前前台：${d.result.title || '(无标题)'}  [${d.result.hwnd}]`;
+}
+
+refreshWindows();
+tick();
+setInterval(tick, 1500);
+log('控制台已启动。选中目标窗口后点击按钮即可操作。', 'info');
+</script>
+</body>
+</html>

@@ -43,6 +43,33 @@ pip install -r requirements.txt   # 仅 Pillow
 
 需要 Windows 10 / 11，Python 3.10+。
 
+## 图形控制台（不用命令行）
+
+不想敲命令？项目带了一个**浏览器版控制面板**，把所有工具做成了按钮：
+
+**方法一：双击启动**
+- 双击 `启动控制台.bat` —— 会自动启动本地服务并打开浏览器。
+
+**方法二：桌面快捷方式**（Windows）
+```bash
+python create_shortcut.py     # 在桌面生成"wincontrol 控制台"快捷方式
+```
+之后双击桌面图标即可，和打开普通软件一样。
+
+**手动启动**
+```bash
+python -m wincontrol.webui
+# 浏览器打开 http://127.0.0.1:8765
+```
+
+面板功能：
+- 📷 截屏并**直接在面板里预览**（不用再去找文件）
+- 🪟 实时前台窗口监控（每 1.5 秒刷新）
+- 目标窗口下拉选择，发送文字/快捷键会**先自动激活目标窗口**，避免打错地方
+- 每个工具都有对应按钮和执行日志
+
+> 说明：面板是本地 HTTP 服务（只监听 127.0.0.1），数据不联网。不依赖 tkinter，WorkBuddy 自带的 Python 也能跑。
+
 ## 作为 MCP Server 使用
 
 ### Claude Desktop / Codex / Gemini CLI

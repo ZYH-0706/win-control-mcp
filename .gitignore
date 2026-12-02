@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 *.png
 *.log
+shots/
 .venv/
 build/
 dist/
