@@ -34,7 +34,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from .core import call_tool, TOOL_DEFS
+from .core import call_tool, TOOL_DEFS, start_guard, stop_guard
 from .reader import TOOL_DEFS as READER_DEFS, call_reader
 from .arbitration import STATE
 
@@ -44,9 +44,10 @@ SHOT_DIR = os.path.join(PROJECT_ROOT, "shots")
 os.makedirs(SHOT_DIR, exist_ok=True)
 
 READ_TOOLS = {
-    "list_windows", "get_foreground", "screenshot", "screen_info",
+    "list_windows", "get_foreground", "screenshot", "screen_info", "guard_status",
     "read_document", "search_files",
 }
+MOUSE_TOOLS = {"move", "click", "click_image", "scroll"}
 ALL_TOOLS = {t["name"]: t for t in (TOOL_DEFS + READER_DEFS)}
 
 
@@ -94,7 +95,7 @@ class Daemon:
                           ("read_document", "search_files") else call_tool(tool, args))
             else:
                 # WRITE path: go through arbitration gate
-                if not STATE.gate(block_if_user_active=tool in ("move", "click", "scroll")):
+                if not STATE.gate(block_if_user_active=tool in MOUSE_TOOLS):
                     self.emit("blocked", f"{tool} blocked by arbitration", tool=tool)
                     return {"ok": False, "skipped": True,
                             "reason": "blocked by arbitration (paused/interrupted/user mouse active)"}
@@ -102,12 +103,12 @@ class Daemon:
                 STATE.count_write()
                 # Mark self-moving while we control the cursor so the monitor
                 # doesn't mistake our own movement for user activity.
-                if tool in ("move", "click", "scroll"):
+                if tool in MOUSE_TOOLS:
                     STATE.mark_self_moving(True)
                 try:
                     result = call_tool(tool, args)
                 finally:
-                    if tool in ("move", "click", "scroll"):
+                    if tool in MOUSE_TOOLS:
                         # Settle briefly, then clear so subsequent user motion is seen
                         time.sleep(0.15)
                         STATE.mark_self_moving(False)
@@ -140,6 +141,7 @@ class Daemon:
                 STATE.begin_task(task["name"])
                 self.emit("task_start", f"started: {task['name']}")
                 results = []
+                guard_on = False
                 for i, step in enumerate(task["steps"]):
                     if STATE.is_interrupted():
                         self.emit("interrupt", "task interrupted by user")
@@ -149,8 +151,16 @@ class Daemon:
                     STATE.set_step(f"[{i+1}/{len(task['steps'])}] {tool}")
                     res = self.dispatch(tool, args)
                     results.append({"step": i + 1, "tool": tool, "result": res})
+                    # Once a window is bound, keep it foreground-maximized for the
+                    # rest of the sequence so the hosting IDE cannot steal focus.
+                    if not guard_on and tool in ("activate_window", "set_target") and res.get("ok"):
+                        start_guard()
+                        guard_on = True
+                        self.emit("info", "foreground guard engaged")
                     # Small yield so interrupt config can take effect between steps
                     time.sleep(0.02)
+                if guard_on:
+                    stop_guard()
                 STATE.end_task()
                 self.emit("task_done", f"finished: {task['name']}", results=len(results))
 

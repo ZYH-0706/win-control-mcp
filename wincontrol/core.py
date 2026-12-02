@@ -17,6 +17,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
+import threading
 import time
 from typing import Any
 
@@ -87,6 +88,142 @@ for _i in range(1, 13):
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
+# ---------------------------------------------------------------------------
+# Targeted session: which window are we driving?
+#
+# Why this exists: the IDE that hosts the agent steals the foreground window
+# between calls. A click is an absolute screen coordinate, so if another app
+# is on top, the click lands on that app instead. Solution: remember the
+# target HWND and re-assert it before *every* input event.
+# ---------------------------------------------------------------------------
+_TARGET_HWND: int = 0
+_TARGET_TITLE: str = ""
+_AUTO_MAXIMIZE: bool = True      # user rule: always drive windows maximized
+_GUARD_THREAD: "threading.Thread | None" = None
+_GUARD_STOP = None
+_GUARD_INTERVAL = 0.15
+_LAST_SHOT: dict[str, Any] = {}
+
+
+def _force_foreground(hwnd: int, maximize: bool | None = None) -> bool:
+    """Bring hwnd to front even when another process holds the foreground lock.
+
+    SetForegroundWindow() is refused unless the calling thread owns the
+    foreground. Attaching to the current foreground thread's input queue
+    lifts that restriction; pressing ALT first also satisfies the shell's
+    "last input came from this app" heuristic.
+    """
+    if not hwnd:
+        return False
+    if maximize is None:
+        maximize = _AUTO_MAXIMIZE
+    if u32.GetForegroundWindow() == hwnd:
+        if maximize and not u32.IsZoomed(hwnd):
+            u32.ShowWindow(hwnd, SW_MAXIMIZE)
+            time.sleep(0.25)
+        return True
+
+    # ALT tap: makes this process the "last input" owner
+    u32.keybd_event(0x12, 0, 0, 0)
+    u32.keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0)
+
+    fg = u32.GetForegroundWindow()
+    cur_tid = k32.GetCurrentThreadId()
+    fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+    attached = False
+    if fg_tid and fg_tid != cur_tid:
+        attached = bool(u32.AttachThreadInput(cur_tid, fg_tid, True))
+    try:
+        if u32.IsIconic(hwnd):
+            u32.ShowWindow(hwnd, SW_RESTORE)
+        if maximize and not u32.IsZoomed(hwnd):
+            u32.ShowWindow(hwnd, SW_MAXIMIZE)
+        u32.BringWindowToTop(hwnd)
+        u32.SetForegroundWindow(hwnd)
+        try:
+            u32.SetFocus(hwnd)
+        except Exception:
+            pass
+    finally:
+        if attached:
+            u32.AttachThreadInput(cur_tid, fg_tid, False)
+    time.sleep(0.05)
+    return u32.GetForegroundWindow() == hwnd
+
+
+def _ensure_target_foreground() -> None:
+    """Re-assert the bound target window right before an input event."""
+    if _TARGET_HWND and _is_window(_TARGET_HWND):
+        _force_foreground(_TARGET_HWND)
+
+
+def _is_window(hwnd: int) -> bool:
+    try:
+        return bool(u32.IsWindow(hwnd))
+    except Exception:
+        return False
+
+
+def set_target(window: str | int | None, maximize: bool = True) -> dict[str, Any]:
+    """Bind the window the agent is currently driving (so focus theft is fixed)."""
+    global _TARGET_HWND, _TARGET_TITLE
+    if window is None:
+        _TARGET_HWND, _TARGET_TITLE = 0, ""
+        return {"target": None}
+    hwnd = _hwnd_from_arg(window)
+    _TARGET_HWND = hwnd
+    _TARGET_TITLE = _window_text(hwnd)
+    ok = _force_foreground(hwnd, maximize=maximize)
+    return {"target": hex(hwnd), "title": _TARGET_TITLE, "foreground": ok,
+            "maximized": bool(u32.IsZoomed(hwnd))}
+
+
+def start_guard(interval: float = 0.15) -> dict[str, Any]:
+    """Start a background thread that keeps the target window in front.
+
+    Enabled automatically for the duration of a daemon task so that the
+    hosting IDE cannot steal focus mid-sequence.
+    """
+    global _GUARD_THREAD, _GUARD_STOP, _GUARD_INTERVAL
+    import threading
+    if _GUARD_THREAD and _GUARD_THREAD.is_alive():
+        _GUARD_INTERVAL = interval
+        return {"guard": "already running", "target": hex(_TARGET_HWND)}
+    _GUARD_INTERVAL = interval
+    _GUARD_STOP = threading.Event()
+
+    def loop() -> None:
+        while not _GUARD_STOP.is_set():
+            try:
+                if _TARGET_HWND and _is_window(_TARGET_HWND):
+                    if u32.GetForegroundWindow() != _TARGET_HWND:
+                        _force_foreground(_TARGET_HWND)
+                    elif not u32.IsZoomed(_TARGET_HWND):
+                        u32.ShowWindow(_TARGET_HWND, SW_MAXIMIZE)
+            except Exception:
+                pass
+            _GUARD_STOP.wait(_GUARD_INTERVAL)
+
+    _GUARD_THREAD = threading.Thread(target=loop, daemon=True, name="fg-guard")
+    _GUARD_THREAD.start()
+    return {"guard": "started", "target": hex(_TARGET_HWND), "interval": interval}
+
+
+def stop_guard() -> dict[str, Any]:
+    global _GUARD_THREAD, _GUARD_STOP
+    if _GUARD_STOP:
+        _GUARD_STOP.set()
+    _GUARD_THREAD = None
+    return {"guard": "stopped"}
+
+
+def guard_status() -> dict[str, Any]:
+    return {"guard_running": bool(_GUARD_THREAD and _GUARD_THREAD.is_alive()),
+            "target": hex(_TARGET_HWND) if _TARGET_HWND else None,
+            "target_title": _TARGET_TITLE,
+            "auto_maximize": _AUTO_MAXIMIZE,
+            "last_shot": _LAST_SHOT or None}
+
 
 def _window_text(hwnd: int) -> str:
     n = u32.GetWindowTextLengthW(hwnd)
@@ -140,34 +277,120 @@ def get_foreground() -> dict[str, Any]:
     }
 
 
-def screenshot(path: str | None = None, max_width: int = 1600) -> dict[str, Any]:
-    """Capture the whole virtual screen. Returns path + dimensions.
+SHOT_INDEX = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".last_shot.json")
 
-    Saves to a PNG file (returns its path) so the agent can inspect it with a
-    vision-capable tool instead of receiving a huge base64 blob.
+
+def screenshot(path: str | None = None, max_width: int = 1600,
+               window: str | int | None = None) -> dict[str, Any]:
+    """Capture the screen (or one window) and return path + coordinate mapping.
+
+    Saves to a PNG file so the agent can inspect it with a vision tool.
+
+    The returned ``scale``/``origin`` fields are what makes clicks accurate:
+    the PNG is usually *resized*, so a pixel read off the image is NOT a
+    screen pixel. ``click_image(x, y, image=path)`` converts automatically —
+    the agent should never do that arithmetic by hand.
     """
     from PIL import ImageGrab
 
-    img = ImageGrab.grab(all_screens=True)
+    vx, vy = u32.GetSystemMetrics(76), u32.GetSystemMetrics(77)  # virtual screen origin
+
+    if window is not None:
+        hwnd = _hwnd_from_arg(window)
+        rect = wintypes.RECT()
+        u32.GetWindowRect(hwnd, ctypes.byref(rect))
+        box = (rect.left, rect.top, rect.right, rect.bottom)
+        img = ImageGrab.grab(bbox=box, all_screens=True)
+        vx, vy = rect.left, rect.top
+    else:
+        img = ImageGrab.grab(all_screens=True)
+
     w, h = img.size
-    if w > max_width:
-        ratio = max_width / w
-        img = img.resize((max_width, int(h * ratio)))
+    scale = 1.0
+    if max_width and w > max_width:
+        scale = max_width / w
+        img = img.resize((max_width, max(1, int(h * scale))))
+
     if path is None:
         safe = time.strftime("%Y%m%d_%H%M%S")
         path = os.path.join(os.getcwd(), f"wincontrol_shot_{safe}.png")
+    path = os.path.abspath(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     img.save(path)
-    return {"path": os.path.abspath(path), "original_size": [w, h],
-            "saved_size": list(img.size)}
+
+    meta = {
+        "path": path,
+        "origin": [vx, vy],
+        "original_size": [w, h],
+        "saved_size": list(img.size),
+        "scale": scale,
+        # physical = origin + image_pixel / scale
+        "hint": "call click_image(x=img_x, y=img_y, image=this_path) — do not convert manually",
+    }
+    global _LAST_SHOT
+    _LAST_SHOT = meta
+    try:
+        with open(path + ".json", "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False)
+        with open(SHOT_INDEX, "w", encoding="utf-8") as f:
+            json.dump({"last": path}, f)
+    except Exception:
+        pass
+    return meta
+
+
+def _shot_meta(image: str | None = None) -> dict[str, Any]:
+    """Load the coordinate mapping for a screenshot (sidecar JSON)."""
+    candidates = []
+    if image:
+        candidates.append(os.path.abspath(image))
+    if _LAST_SHOT.get("path"):
+        candidates.append(_LAST_SHOT["path"])
+    try:
+        with open(SHOT_INDEX, encoding="utf-8") as f:
+            last = json.load(f).get("last")
+        if last:
+            candidates.append(last)
+    except Exception:
+        pass
+    for p in candidates:
+        try:
+            with open(p + ".json", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            continue
+    raise ValueError("No screenshot metadata found — take a screenshot first "
+                     "(screenshot returns path/scale/origin).")
+
+
+def click_image(x: int, y: int, image: str | None = None,
+                button: str = "left", double: bool = False) -> dict[str, Any]:
+    """Click a point *as seen in the screenshot* — conversion handled here.
+
+    Read the pixel off the PNG you were given, pass it as-is. This removes the
+    single biggest source of misclicks (treating scaled-image pixels as
+    physical screen pixels).
+    """
+    meta = _shot_meta(image)
+    scale = float(meta.get("scale") or 1.0)
+    ox, oy = meta.get("origin", [0, 0])
+    px = int(round(ox + float(x) / scale))
+    py = int(round(oy + float(y) / scale))
+    res = click(px, py, button=button, double=double)
+    res.update({"from_image": [int(x), int(y)], "scale": scale,
+                "image": meta.get("path")})
+    return res
 
 
 def screen_info() -> dict[str, Any]:
     w = u32.GetSystemMetrics(0)
     h = u32.GetSystemMetrics(1)
-    total_w = u32.GetSystemMetrics(78)  # SM_XVIRTUALSCREEN
+    total_w = u32.GetSystemMetrics(78)  # SM_CXVIRTUALSCREEN
     total_h = u32.GetSystemMetrics(79)  # SM_CYVIRTUALSCREEN
+    vx = u32.GetSystemMetrics(76)       # SM_XVIRTUALSCREEN
+    vy = u32.GetSystemMetrics(77)       # SM_YVIRTUALSCREEN
     return {"primary": [w, h], "virtual": [total_w, total_h],
-            "dpi_aware": True}
+            "virtual_origin": [vx, vy], "dpi_aware": True}
 
 
 # ---------------------------------------------------------------------------
@@ -198,13 +421,16 @@ def _hwnd_from_arg(window: str | int) -> int:
     return int(found)
 
 
-def activate_window(window: str | int, maximize: bool = False) -> dict[str, Any]:
+def activate_window(window: str | int, maximize: bool = True) -> dict[str, Any]:
+    """Bring a window to the foreground, maximized by default, and bind it as
+    the current target so later input events re-assert focus automatically."""
     hwnd = _hwnd_from_arg(window)
-    u32.ShowWindow(hwnd, SW_MAXIMIZE if maximize else SW_RESTORE)
-    u32.SetForegroundWindow(hwnd)
-    time.sleep(0.2)
+    ok = _force_foreground(hwnd, maximize=maximize)
+    set_target(hwnd, maximize=maximize)
+    time.sleep(0.25)  # let the window finish relayouting before we screenshot
     return {"hwnd": hex(hwnd), "title": _window_text(hwnd),
-            "foreground": hex(u32.GetForegroundWindow())}
+            "maximized": bool(u32.IsZoomed(hwnd)),
+            "foreground": ok}
 
 
 def close_window(window: str | int) -> dict[str, Any]:
@@ -218,11 +444,13 @@ def close_window(window: str | int) -> dict[str, Any]:
 # Mouse & keyboard
 # ---------------------------------------------------------------------------
 def move(x: int, y: int) -> dict[str, Any]:
+    _ensure_target_foreground()
     u32.SetCursorPos(int(x), int(y))
     return {"x": int(x), "y": int(y)}
 
 
 def click(x: int, y: int, button: str = "left", double: bool = False) -> dict[str, Any]:
+    _ensure_target_foreground()
     u32.SetCursorPos(int(x), int(y))
     time.sleep(0.05)
     down = MOUSEEVENTF_LEFTDOWN if button == "left" else MOUSEEVENTF_RIGHTDOWN
@@ -235,6 +463,7 @@ def click(x: int, y: int, button: str = "left", double: bool = False) -> dict[st
 
 
 def scroll(x: int, y: int, amount: int) -> dict[str, Any]:
+    _ensure_target_foreground()
     u32.SetCursorPos(int(x), int(y))
     u32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, int(amount) * 120, 0)
     return {"scrolled": amount, "at": [int(x), int(y)]}
@@ -252,6 +481,7 @@ def hotkey(combo: str) -> dict[str, Any]:
         if p not in VK_CODES:
             raise ValueError(f"Unknown key {p!r}. Available: {sorted(VK_CODES)}")
         keys.append(VK_CODES[p])
+    _ensure_target_foreground()
     for k in keys:
         _key_event(k)
     time.sleep(0.05)
@@ -268,6 +498,7 @@ def type_text(text: str, interval: float = 0.02) -> dict[str, Any]:
     """
     import ctypes.wintypes as wt
 
+    _ensure_target_foreground()
     CF_UNICODETEXT = 13
     GMEM_MOVEABLE = 0x0002
 
@@ -345,25 +576,44 @@ TOOL_DEFS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "get_foreground", "description": "Get the currently focused window. Call before acting.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "screenshot", "description": "Capture the screen to a PNG file and return its path.",
+    {"name": "screenshot", "description": "Capture the screen (or one window) to a PNG file. Returns scale/origin so click_image can convert image pixels to screen pixels automatically.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Optional output path."},
-         "max_width": {"type": "integer", "description": "Max width of saved image (default 1600)."}}}},
+         "max_width": {"type": "integer", "description": "Max width of saved image (default 1600)."},
+         "window": {"type": "string", "description": "Optional: capture only this window (HWND or title). Image origin becomes the window's top-left."}}}},
     {"name": "screen_info", "description": "Get screen resolution and DPI information.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "activate_window", "description": "Bring a window to the foreground by HWND or title substring.",
+    {"name": "activate_window", "description": "Bring a window to the foreground, maximized by default, and bind it as the target so later input re-asserts focus.",
      "inputSchema": {"type": "object", "properties": {
          "window": {"type": "string", "description": "HWND (hex) or title substring."},
-         "maximize": {"type": "boolean", "description": "Also maximize the window."}}, "required": ["window"]}},
+         "maximize": {"type": "boolean", "description": "Maximize (default true)."}, "required": ["window"]}}},
+    {"name": "set_target", "description": "Bind (or clear) the window being driven. While bound, every mouse/keyboard action first re-asserts this window as foreground, which defeats focus stealing by other apps.",
+     "inputSchema": {"type": "object", "properties": {
+         "window": {"type": "string", "description": "HWND or title substring; null to clear."},
+         "maximize": {"type": "boolean", "description": "Also keep it maximized (default true)."}}}},
+    {"name": "start_guard", "description": "Start a background thread that keeps the target window in front and maximized (used during long task sequences).",
+     "inputSchema": {"type": "object", "properties": {
+         "interval": {"type": "number", "description": "Poll interval seconds (default 0.15)."}}}},
+    {"name": "stop_guard", "description": "Stop the foreground guard thread.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "guard_status", "description": "Report guard thread state, bound target and last screenshot metadata.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "close_window", "description": "Close a window by HWND or title substring.",
      "inputSchema": {"type": "object", "properties": {
          "window": {"type": "string"}}, "required": ["window"]}},
     {"name": "move", "description": "Move mouse cursor to x,y (physical pixels).",
      "inputSchema": {"type": "object", "properties": {
          "x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["x", "y"]}},
-    {"name": "click", "description": "Click at screen coordinates x,y.",
+    {"name": "click", "description": "Click at physical screen coordinates x,y. Prefer click_image when working from a screenshot.",
      "inputSchema": {"type": "object", "properties": {
          "x": {"type": "integer"}, "y": {"type": "integer"},
+         "button": {"type": "string", "enum": ["left", "right"], "default": "left"},
+         "double": {"type": "boolean", "default": False}}, "required": ["x", "y"]}},
+    {"name": "click_image", "description": "Click a point as seen in a screenshot (image pixels). Handles scaling/offset automatically — read the pixel off the PNG and pass it unchanged.",
+     "inputSchema": {"type": "object", "properties": {
+         "x": {"type": "integer", "description": "x in image pixels"},
+         "y": {"type": "integer", "description": "y in image pixels"},
+         "image": {"type": "string", "description": "Screenshot path; defaults to the most recent one."},
          "button": {"type": "string", "enum": ["left", "right"], "default": "left"},
          "double": {"type": "boolean", "default": False}}, "required": ["x", "y"]}},
     {"name": "scroll", "description": "Scroll wheel at x,y. Positive amount scrolls up.",
@@ -387,9 +637,14 @@ DISPATCH = {
     "screenshot": screenshot,
     "screen_info": screen_info,
     "activate_window": activate_window,
+    "set_target": set_target,
+    "start_guard": start_guard,
+    "stop_guard": stop_guard,
+    "guard_status": guard_status,
     "close_window": close_window,
     "move": move,
     "click": click,
+    "click_image": click_image,
     "scroll": scroll,
     "hotkey": hotkey,
     "type_text": type_text,

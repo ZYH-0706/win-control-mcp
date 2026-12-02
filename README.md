@@ -39,6 +39,38 @@ POST /pause | /resume    # 急停 / 恢复
 POST /config             # {"enabled":true,"idle_threshold":0.8}
 ```
 
+## 🆕 v0.3 三个实战胜负手（坐标 / 焦点 / 窗口尺寸）
+
+2026-12 用它在真实软件上跑任务（微信发消息、嘉立创EDA查元件）时，暴露出三个纯工程问题——都已修掉，跟模型能力无关：
+
+**1. 坐标换算：不再手算，改成"所见即所点"**
+
+截图会被缩放保存（3072×1920 → 1920×1200，scale 0.625），照着图片上的像素去点，必然偏移。
+现在 `screenshot` 直接返回 `scale` + `origin`，并新增 **`click_image(x, y, image=路径)`**：
+
+```python
+m = screenshot("shots/a.png", max_width=1600)   # 只截某个窗口也行：window="记事本"
+click_image(x=800, y=238, image=m["path"])      # 直接填图片上的像素，内部换算成物理坐标
+```
+
+图片像素 → 屏幕坐标的换算由库完成（`physical = origin + pixel / scale`），调用方永远不用乘 1.6。
+
+**2. 焦点抢夺：动手前自动把前台抢回来**
+
+宿主 IDE 会在两次调用之间把窗口抢到前台，于是下一次点击落在 IDE 上。
+现在改用**目标窗口绑定**：`activate_window` / `set_target` 之后，每次鼠标/键盘动作前都会重新确认目标窗口在前台（必要时用 `AttachThreadInput` + ALT 唤醒绕过前台锁），并可 `start_guard` 起一个后台线程持续看守：
+
+```
+POST /command {"tool":"set_target","args":{"window":"记事本","maximize":true}}
+POST /command {"tool":"start_guard","args":{"interval":0.15}}
+```
+
+daemon 执行 `/task` 时会在绑定窗口后**自动开启守护线程**，任务结束自动关闭。
+
+**3. 窗口尺寸不稳：默认一律最大化**
+
+`activate_window` 的 `maximize` 默认改成 `true`；绑定的目标窗口在被重新置前时，若不是最大化状态会自动 `SW_MAXIMIZE`。坐标不会再因为"窗口一会儿大一会儿小"而失效。
+
 ## 为什么做这个
 
 让 LLM 控制电脑时，最常翻车的地方不是"模型不够聪明"，而是：
@@ -58,14 +90,15 @@ POST /config             # {"enabled":true,"idle_threshold":0.8}
 
 | 类别 | 工具 |
 |------|------|
-| 感知 | `list_windows`、`get_foreground`、`screenshot`、`screen_info` |
-| 窗口控制 | `activate_window`、`close_window` |
-| 鼠标 | `move`、`click`、`scroll` |
+| 感知 | `list_windows`、`get_foreground`、`screenshot`（可指定窗口）、`screen_info`、`guard_status` |
+| 窗口控制 | `activate_window`（默认最大化）、`set_target`、`close_window` |
+| 焦点守护 | `start_guard`、`stop_guard` |
+| 鼠标 | `move`、`click`、`click_image`（截图坐标直点）、`scroll` |
 | 键盘 | `hotkey`、`type_text`（支持中文等 Unicode） |
 | 应用 | `launch_app` |
 | 无截图读取 | `read_document`（pptx/docx/xlsx）、`search_files` |
 
-共 14 个工具，覆盖日常桌面自动化 + 后台文件读取。
+共 19 个工具，覆盖日常桌面自动化 + 后台文件读取 + 前后台焦点管理。
 
 ## 安装
 
