@@ -1,1 +1,2 @@
 Pillow>=9.0
+comtypes>=1.2   # UI Automation (accessibility tree) — optional but strongly recommended

@@ -36,6 +36,8 @@ if PROJECT_ROOT not in sys.path:
 
 from .core import call_tool, TOOL_DEFS, start_guard, stop_guard
 from .reader import TOOL_DEFS as READER_DEFS, call_reader
+from .ui import UI_DEFS, call_ui
+from .anchors import ANCHOR_DEFS, call_anchor
 from .arbitration import STATE
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,9 +49,17 @@ READ_TOOLS = {
     "list_windows", "get_foreground", "screenshot", "crop_shot", "grid_shot", "screen_info",
     "guard_status",
     "read_document", "search_files",
+    # accessibility-tree reads: no mouse, no screenshot
+    "ui_status", "ui_tree", "ui_find", "ui_text", "ui_wait",
+    "anchor_get", "anchor_list",
 }
-MOUSE_TOOLS = {"move", "click", "click_image", "scroll"}
-ALL_TOOLS = {t["name"]: t for t in (TOOL_DEFS + READER_DEFS)}
+# UIA actions act on the control itself via a pattern, so they never move the
+# cursor -> they must NOT be gated on user mouse activity.
+UI_ACTION_TOOLS = {"ui_click", "ui_set_value", "ui_focus"}
+ANCHOR_TOOLS = {"anchor_set", "anchor_delete"}
+MOUSE_TOOLS = {"move", "click", "click_image", "scroll", "anchor_click"}
+READER_TOOLS = {"read_document", "search_files"}
+ALL_TOOLS = {t["name"]: t for t in (TOOL_DEFS + READER_DEFS + UI_DEFS + ANCHOR_DEFS)}
 
 
 class Daemon:
@@ -92,8 +102,31 @@ class Daemon:
             if tool in READ_TOOLS:
                 STATE.set_step(f"reading: {tool}")
                 STATE.count_read()
-                result = (call_reader(tool, args) if tool in
-                          ("read_document", "search_files") else call_tool(tool, args))
+                if tool.startswith("ui_"):
+                    result = call_ui(tool, args)
+                elif tool.startswith("anchor_"):
+                    result = call_anchor(tool, args)
+                elif tool in READER_TOOLS:
+                    result = call_reader(tool, args)
+                else:
+                    result = call_tool(tool, args)
+            elif tool in ANCHOR_TOOLS:
+                if not STATE.gate(block_if_user_active=False):
+                    return {"ok": False, "skipped": True,
+                            "reason": "blocked by arbitration (paused/interrupted)"}
+                STATE.set_step(f"anchor: {tool}")
+                result = call_anchor(tool, args)
+            elif tool in UI_ACTION_TOOLS:
+                # Pattern-based action: precise, no cursor movement, so it is
+                # only blocked by the global kill switch / interrupt, never by
+                # the user merely moving the mouse.
+                if not STATE.gate(block_if_user_active=False):
+                    self.emit("blocked", f"{tool} blocked (paused/interrupted)", tool=tool)
+                    return {"ok": False, "skipped": True,
+                            "reason": "blocked by arbitration (paused/interrupted)"}
+                STATE.set_step(f"acting: {tool}")
+                STATE.count_write()
+                result = call_ui(tool, args)
             else:
                 # WRITE path: go through arbitration gate
                 if not STATE.gate(block_if_user_active=tool in MOUSE_TOOLS):

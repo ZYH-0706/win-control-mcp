@@ -39,6 +39,75 @@ POST /pause | /resume    # 急停 / 恢复
 POST /config             # {"enabled":true,"idle_threshold":0.8}
 ```
 
+## 🆕 v0.4 不截图、不靠视觉模型：直接读可访问性树（UI Automation）
+
+截图 + 视觉模型能用，但慢（每次 2-5 秒）且不准（估像素会差一行）。Windows 本身就把每个控件的**角色、名字、自动化 ID、精确矩形、当前值**放在 UI Automation 里。读这棵树，同样的活从"秒级 + 可能点偏"变成"毫秒级 + 精确"。
+
+```jsonc
+// ui_tree("运行") 的真实输出（273ms / 26 个节点）
+Window   '运行'
+  Text     'Windows 将根据你所输入的名称，为你打开相应的程序'
+  Text     '打开(O):'
+  ComboBox '打开(O):'  value='cmd'
+    Edit   '打开(O):'  id=1001  rect=[158,1596,753,1629]   // ← 输入框
+  Button   '确定'      id=1     rect=[243,1718,418,1772]
+  Button   '取消'      id=2     rect=[432,1718,607,1772]
+  Button   '浏览(B)...' id=12288
+```
+
+**每个框是干嘛的、在哪个像素，一次读全，不用看图。**
+
+| 工具 | 作用 |
+|------|------|
+| `ui_status(window)` | 体检：这个窗口到底能不能读树、该不该退回截图 |
+| `ui_tree(window, depth)` | 整棵控件树（角色/名字/ID/值/矩形） |
+| `ui_find(window, name/role/auto_id/value)` | 按名字找控件，返回精确矩形和中心点 |
+| `ui_text(window)` | 把一个窗口里所有可见文字按位置读出来（列表、聊天、对话框正文） |
+| `ui_click(window, name)` | 按名字激活控件：Invoke / Select / Toggle / Expand |
+| `ui_set_value(window, value, name)` | 用 ValuePattern 直接写入，不敲键盘 |
+| `ui_focus(window, name)` | 只把焦点移过去，不点 |
+| `ui_wait(window, name, timeout)` | 等控件出现，替代盲等 `sleep` |
+
+实测（本机 3072×1920）：
+
+| 操作 | 耗时 | 鼠标 |
+|------|------|------|
+| 读"运行"对话框 26 个控件 | 273 ms | 不动 |
+| `ui_set_value` 写入输入框 | 289 ms | 不动 |
+| `ui_click('取消')` 关闭对话框 | 104 ms | 不动（`Invoke` 模式） |
+| `ui_status` 判断窗口是否可读 | 35-164 ms | 不动 |
+
+> **关键**：`ui_click` / `ui_set_value` 走的是控件自身的 UIA 模式，**根本不移动光标**——不是"点了没抢到"，而是压根没碰鼠标。仲裁层因此也不会因为你动鼠标而拦它。
+
+### 哪些应用能用？（重要，别抱错期待）
+
+可访问性树是**应用自己实现的**，不是操作系统凭空生成的：
+
+| 类型 | 代表软件 | 能否读树 |
+|------|----------|----------|
+| Win32 / WinForms / WPF / UWP | 系统对话框、资源管理器、记事本、Office | ✅ 完整 |
+| Chromium 系（开了无障碍） | Edge、Chrome | ✅ 通常可用 |
+| Qt 自绘 | **微信（Weixin 4.x）** | ❌ 只有窗口/面板外壳，0 个可交互控件 |
+| Electron 自绘（关闭 a11y） | **嘉立创 EDA** | ❌ 同上 |
+
+对后者，`ui_status` 会明确告诉你 `usable: false`，并说明"退回截图 + click_image"。这是应用的限制，不是工具的缺陷——任何宣称"所有软件都能读控件"的项目，在这两个软件上同样读不到。
+
+### 读了树也读不到的应用：锚点记忆
+
+自绘界面的坐标其实**几乎不变**（尤其是我们现在默认最大化）。所以第一次用眼睛定位，然后把结果记下来：
+
+```jsonc
+anchor_set("微信", "输入框", rect=[700,1500,2400,1700])   // 定位一次
+anchor_click("微信", "输入框")                            // 之后 140ms，零截图
+```
+
+锚点会记下当时的窗口尺寸和屏幕分辨率；分辨率变了、窗口不再最大化，它会报 `stale` 而不是默默点错位置。
+
+| 工具 | 作用 |
+|------|------|
+| `anchor_set` / `anchor_get` / `anchor_list` / `anchor_delete` | 记/查/列/删锚点 |
+| `anchor_click(window, name)` | 按锚点点击，无截图无视觉模型 |
+
 ## 🆕 v0.3 三个实战胜负手（坐标 / 焦点 / 窗口尺寸）
 
 2026-12 用它在真实软件上跑任务（微信发消息、嘉立创EDA查元件）时，暴露出三个纯工程问题——都已修掉，跟模型能力无关：
@@ -99,6 +168,8 @@ daemon 执行 `/task` 时会在绑定窗口后**自动开启守护线程**，任
 
 | 类别 | 工具 |
 |------|------|
+| **可访问性树** | `ui_status`、`ui_tree`、`ui_find`、`ui_text`、`ui_click`、`ui_set_value`、`ui_focus`、`ui_wait` |
+| **锚点记忆** | `anchor_set`、`anchor_click`、`anchor_get`、`anchor_list`、`anchor_delete` |
 | 感知 | `list_windows`、`get_foreground`、`screenshot`（可指定窗口）、`screen_info`、`guard_status` |
 | 看准再点 | `crop_shot`（裁剪放大）、`grid_shot`（坐标网格） |
 | 窗口控制 | `activate_window`（默认最大化）、`set_target`、`close_window` |
@@ -108,7 +179,7 @@ daemon 执行 `/task` 时会在绑定窗口后**自动开启守护线程**，任
 | 应用 | `launch_app` |
 | 无截图读取 | `read_document`（pptx/docx/xlsx）、`search_files` |
 
-共 21 个工具，覆盖日常桌面自动化 + 后台文件读取 + 前后台焦点管理。
+共 32 个工具：可访问性树（毫秒级定位）+ 锚点记忆（自绘界面）+ 截图点击（兜底）+ 后台文件读取 + 焦点管理。
 
 ## 安装
 

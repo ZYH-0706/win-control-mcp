@@ -14,9 +14,23 @@ import traceback
 from typing import Any
 
 from .core import TOOL_DEFS, call_tool
+from .ui import UI_DEFS, call_ui
+from .anchors import ANCHOR_DEFS, call_anchor
+
+UI_TOOL_NAMES = {d["name"] for d in UI_DEFS}
+ANCHOR_TOOL_NAMES = {d["name"] for d in ANCHOR_DEFS}
+ALL_DEFS = TOOL_DEFS + UI_DEFS + ANCHOR_DEFS
+
+
+def _dispatch(name: str, args: dict[str, Any]) -> Any:
+    if name in UI_TOOL_NAMES:
+        return call_ui(name, args)
+    if name in ANCHOR_TOOL_NAMES:
+        return call_anchor(name, args)
+    return call_tool(name, args)
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "wincontrol", "version": "0.1.0"}
+SERVER_INFO = {"name": "wincontrol", "version": "0.4.0"}
 
 
 def _send(msg: dict[str, Any]) -> None:
@@ -44,22 +58,25 @@ def handle(msg: dict[str, Any]) -> None:
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": SERVER_INFO,
             "instructions": (
-                "Windows desktop control. ALWAYS call get_foreground and "
-                "list_windows before acting — the active window can change "
-                "between calls. Prefer activate_window by HWND over clicking "
-                "coordinates. Screenshot saves to a file; inspect it with "
-                "your vision tool."
+                "Windows desktop control. PREFER the accessibility tree over "
+                "screenshots: ui_tree/ui_find/ui_text locate controls by name "
+                "with exact rectangles in milliseconds, and ui_click/"
+                "ui_set_value act on them without moving the mouse. Fall back "
+                "to screenshot + click_image only when ui_tree returns an "
+                "empty/near-empty tree (self-drawn UIs such as Qt/Electron "
+                "apps). ALWAYS call get_foreground before acting — the active "
+                "window can change between calls."
             ),
         })
     elif method in ("notifications/initialized", "initialized"):
         pass  # notification, no reply
     elif method == "tools/list":
-        _result(id_, {"tools": TOOL_DEFS})
+        _result(id_, {"tools": ALL_DEFS})
     elif method == "tools/call":
         name = params.get("name")
         args = params.get("arguments", {}) or {}
         try:
-            value = call_tool(name, args)
+            value = _dispatch(name, args)
             _result(id_, {"content": [{
                 "type": "text",
                 "text": json.dumps(value, ensure_ascii=False),

@@ -189,9 +189,54 @@
     <p class="note">实测：在微信会话列表里找某个人，以前连续点错两行；用网格读出 y≈470 后，一次命中。</p>
   </div>
 
-  <!-- 6 安全须知 -->
+  <!-- 6 读界面 -->
   <div class="card">
-    <h2><span class="num">6</span>安全须知（重要）</h2>
+    <h2><span class="num">6</span>现在能"读"界面了：不截图也知道每个框是干嘛的</h2>
+    <p class="lede">以前 AI 是靠看屏幕截图猜按钮在哪；现在改成直接向 Windows 要控件清单——每个框的角色、名字、编号、精确位置、当前内容，一次全拿到。</p>
+
+    <h3>它读出来的东西长这样</h3>
+    <p>以系统的「运行」对话框为例，AI 拿到的不是一张图，而是这样一份清单：</p>
+    <table>
+      <tr><th>角色</th><th>名字</th><th>编号</th><th>位置</th></tr>
+      <tr><td>Text</td><td>打开(O):</td><td>12305</td><td>[51, 1598, 149, 1637]</td></tr>
+      <tr><td>ComboBox</td><td>打开(O):</td><td>12298</td><td>[152, 1590, 793, 1635]</td></tr>
+      <tr><td>Edit（输入框）</td><td>打开(O):</td><td>1001</td><td>[158, 1596, 753, 1629]</td></tr>
+      <tr><td>Button</td><td>确定</td><td>1</td><td>[243, 1718, 418, 1772]</td></tr>
+      <tr><td>Button</td><td>取消</td><td>2</td><td>[432, 1718, 607, 1772]</td></tr>
+      <tr><td>Button</td><td>浏览(B)...</td><td>12288</td><td>[621, 1718, 796, 1772]</td></tr>
+    </table>
+
+    <h3>快多少、准多少</h3>
+    <table>
+      <tr><th>动作</th><th>以前（截图+看图）</th><th>现在（读控件树）</th><th>动不动鼠标</th></tr>
+      <tr><td>看清一个对话框里有什么</td><td>3-5 秒</td><td><b>0.27 秒</b></td><td>不动</td></tr>
+      <tr><td>往输入框写内容</td><td>先截图再算坐标再敲</td><td><b>0.29 秒</b></td><td>不动</td></tr>
+      <tr><td>点「取消」按钮</td><td>估坐标，可能点偏</td><td><b>0.10 秒</b></td><td>不动</td></tr>
+    </table>
+    <p class="note">注意最后一行：现在的点击是让<b>控件自己执行动作</b>（Invoke / Toggle），不是把鼠标移过去按一下。所以既不会点偏，也不会抢你的鼠标。</p>
+
+    <h3>哪些软件能这样读，哪些不能</h3>
+    <p>这份控件清单是<b>软件自己提供的</b>，系统不会凭空造。所以：</p>
+    <table>
+      <tr><th>软件类型</th><th>例子</th><th>能读吗</th></tr>
+      <tr><td>传统 Windows 程序</td><td>系统对话框、文件资源管理器、记事本、Office</td><td>✅ 完整</td></tr>
+      <tr><td>浏览器内核且开了无障碍</td><td>Edge、Chrome</td><td>✅ 通常可以</td></tr>
+      <tr><td>Qt 自绘</td><td><b>微信</b></td><td>❌ 只有外壳，读不到按钮</td></tr>
+      <tr><td>Electron 自绘</td><td><b>嘉立创 EDA</b></td><td>❌ 同上</td></tr>
+    </table>
+    <p>遇到 ❌ 的软件，工具会直接告诉你"这个窗口读不了，请用截图方式"，不会假装读到了。</p>
+
+    <h3>那微信、EDA 怎么办：锚点记忆</h3>
+    <p>这类界面读不到控件，但界面位置其实<b>几乎不变</b>。所以可以"第一次用眼睛定位，之后记住"：</p>
+    <div class="step"><div class="n">1</div><div class="txt">第一次：让 AI 截图定位到「消息输入框」的位置。</div></div>
+    <div class="step"><div class="n">2</div><div class="txt">把这个位置存成锚点，比如叫 <code>输入框</code>。</div></div>
+    <div class="step"><div class="n">3</div><div class="txt">以后说"点输入框"，直接 <code>0.14 秒</code>点中，<b>不再截图、不再看图</b>。</div></div>
+    <p class="note">锚点会记住当时的窗口大小和屏幕分辨率。如果窗口不再最大化、或你换了分辨率，它会提示"位置已失效"让你重新定位，而不是默默点错地方。</p>
+  </div>
+
+  <!-- 7 安全须知 -->
+  <div class="card">
+    <h2><span class="num">7</span>安全须知（重要）</h2>
     <div class="danger">⚠️ <b>这个软件能真实操作你的电脑</b>——打字、按键、关窗口都会真的发生。它不会"模拟演示"，是动真格的。</div>
     <ul>
       <li><b>发文字 / 按快捷键前，一定先确认顶部绿标签和下拉框选中的是正确窗口。</b>软件会自动激活目标窗口再操作，选错就会打错地方。</li>
@@ -202,9 +247,9 @@
     </ul>
   </div>
 
-  <!-- 7 常见问题 -->
+  <!-- 8 常见问题 -->
   <div class="card">
-    <h2><span class="num">7</span>常见问题</h2>
+    <h2><span class="num">8</span>常见问题</h2>
 
     <div class="faq"><div class="q">Q：双击图标后，浏览器没自动打开？</div>
       <div class="a">看有没有黑色命令行窗口弹出。有的话，手动打开浏览器访问 <code>http://127.0.0.1:8765</code> 即可。没弹窗口可能是 Python 环境异常。</div></div>
@@ -227,7 +272,7 @@
 
   <!-- 7 给开发者 -->
   <div class="card">
-    <h2><span class="num">8</span>给爱折腾的你</h2>
+    <h2><span class="num">9</span>给爱折腾的你</h2>
     <p>这个控制面板只是"皮"，真正的能力在底层——它是一个标准 <b>MCP Server</b>，可以让 AI（Claude、Codex、Gemini CLI 等）直接调用这 12 个工具来控制电脑。</p>
     <ul>
       <li>项目地址：<a href="https://github.com/ZYH-0706/win-control-mcp">github.com/ZYH-0706/win-control-mcp</a></li>

@@ -4,13 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wincontrol"
-version = "0.1.0"
+version = "0.4.0"
 description = "A lightweight Windows computer-use MCP server"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "ZYH-0706" }]
 dependencies = ["Pillow>=9.0"]
+
+[project.optional-dependencies]
+# Accessibility-tree backend (UI Automation). Without it the project still
+# works, but every ui_* tool reports "backend unavailable".
+uia = ["comtypes>=1.2"]
 
 [project.scripts]
 wincontrol = "wincontrol.cli:main"
