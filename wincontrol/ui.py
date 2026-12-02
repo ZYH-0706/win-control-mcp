@@ -260,6 +260,25 @@ def _assign_depth(items: list[dict[str, Any]]) -> None:
             items[idx]["depth"] = items[best].get("depth", 0) + 1
 
 
+# Window classes whose accessibility tree is built *lazily* by the app itself.
+# Chromium/Electron and WPF only start building when the first UIA client
+# connects, so the very first read can legitimately return an empty shell even
+# though the app is perfectly readable a second later.
+_LAZY_TREE_HINTS = ("Chrome_WidgetWin", "Chrome_RenderWidgetHost",
+                    "Chrome_WidgetTopLevel", "HwndWrapper", "WinUIDesktopWin32WindowClass")
+
+
+def _window_class(hwnd: int) -> str:
+    import ctypes
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetClassNameW(ctypes.c_void_p(hwnd), buf, 256)
+    return buf.value
+
+
+def _named_count(items: list[dict[str, Any]]) -> int:
+    return sum(1 for i in items if i["name"].strip())
+
+
 # Snapshot store: element references stay alive inside this process, so a
 # numbered list can be acted on later without another full read.
 _SNAP: dict[int, dict[str, Any]] = {}
@@ -291,29 +310,64 @@ def render_map(items: list[dict[str, Any]], max_lines: int = 400) -> str:
 
 
 def snapshot(window: Any, *, only_visible: bool = True, named_only: bool = False,
-             max_nodes: int = 2000, keep: bool = True) -> dict[str, Any]:
+             max_nodes: int = 2000, keep: bool = True, settle: bool = True,
+             settle_timeout: float = 8.0,
+             settle_interval: float = 0.3) -> dict[str, Any]:
     """Read the whole window once; return a numbered control map.
 
     Numbers stay valid for the next action (``ui_click(idx=..)``), which is what
     makes "look once, act twice" possible: one 200 ms read, then instant hits.
+
+    ``settle`` handles lazily-built trees (Chromium/Electron/WPF): their first
+    read after a cold start often returns an empty shell because the renderer
+    only starts building accessibility when a client connects. Re-reading a few
+    times until the count stops growing is the difference between "this app is
+    unreadable" and 564 real controls.
     """
     t0 = time.time()
     UIA, uia = _auto()
+    hwnd = _hwnd(window)
     root = _root(uia, window)
     items, read_ms = _read_flat(uia, root, max_nodes)
+    settle_info = None
+
+    if settle and _named_count(items) < 5 and max_nodes >= 50:
+        cls = _window_class(hwnd)
+        if any(h.lower() in cls.lower() for h in _LAZY_TREE_HINTS):
+            s0 = time.time()
+            first = _named_count(items)
+            rounds = 0
+            prev = len(items)
+            while time.time() - s0 < settle_timeout and rounds < 25:
+                rounds += 1
+                time.sleep(settle_interval)
+                try:
+                    fresh, ms2 = _read_flat(uia, _root(uia, hwnd), max_nodes)
+                except Exception:
+                    break
+                read_ms = ms2
+                if len(fresh) > prev:
+                    items, prev = fresh, len(fresh)
+                if _named_count(items) >= 5:
+                    break
+                if len(fresh) <= prev and rounds >= 3:
+                    break
+            settle_info = {"rounds": rounds, "first_named": first,
+                           "waited_ms": round((time.time() - s0) * 1000),
+                           "class": cls}
+
     if only_visible:
         items = [i for i in items if not i["offscreen"]]
     if named_only:
         items = [i for i in items if i["name"].strip()]
     _assign_depth(items)
-    hwnd = _hwnd(window)
     for i, it in enumerate(items):
         it["idx"] = i
     if keep:
         _SNAP[hwnd] = {"ts": time.time(), "items": items, "window": hwnd}
     return {"window": hwnd, "count": len(items), "read_ms": read_ms,
             "elapsed_ms": round((time.time() - t0) * 1000),
-            "items": items, "map": render_map(items)}
+            "items": items, "map": render_map(items), "settle": settle_info}
 
 
 def get_snapshot(window: Any, max_age: float = 2.0, **kw) -> dict[str, Any]:
@@ -358,6 +412,7 @@ def ui_tree(window: Any, depth: int = 99, max_nodes: int = 2000,
                 "control_type_id": 0, "focus": False, "idx": -1}
     return {"window": snap["window"], "nodes": len(keep),
             "elapsed_ms": snap["elapsed_ms"], "read_ms": snap["read_ms"],
+            "settle": snap.get("settle"),
             "tree": tree, "truncated": len(items) >= max_nodes}
 
 
@@ -368,6 +423,7 @@ def ui_map(window: Any, named_only: bool = True, only_visible: bool = True,
                     max_nodes=max_nodes)
     return {"window": snap["window"], "count": snap["count"],
             "elapsed_ms": snap["elapsed_ms"], "read_ms": snap["read_ms"],
+            "settle": snap.get("settle"),
             "map": snap["map"], "items": [strip_el(i) for i in snap["items"]]}
 
 
@@ -609,9 +665,17 @@ def ui_status(window: Any | None = None) -> dict[str, Any]:
         usable = actionable >= 3
         hint = "accessibility tree usable — locate controls by name or idx"
         if not usable:
-            hint = ("no usable accessibility tree (self-drawn UI) — "
-                    "use ocr_find / ocr_map, or screenshot + click_image")
+            cls = _window_class(_hwnd(window))
+            if any(h.lower() in cls.lower() for h in _LAZY_TREE_HINTS):
+                hint = ("Electron/Chromium window whose accessibility is off "
+                        "(only the window shell is exposed). Read the pixels with "
+                        "ocr_map, or relaunch it with "
+                        "--force-renderer-accessibility to expose the page tree.")
+            else:
+                hint = ("no usable accessibility tree (self-drawn UI) — "
+                        "use ocr_find / ocr_map, or screenshot + click_image")
         return {**base, "window": _hwnd(window), "nodes": snap["count"],
+                "settle": snap.get("settle"),
                 "actionable_named_controls": actionable,
                 "elapsed_ms": round((time.time() - t0) * 1000),
                 "usable": usable, "verdict": hint}

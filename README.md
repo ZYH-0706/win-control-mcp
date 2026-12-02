@@ -66,6 +66,18 @@ v0.4 用 `GetFirstChildElement` / `GetNextSiblingElement` 一层层往下走。*
 
 顺带修掉一个隐蔽 bug：comtypes 把缓存的矩形返回成 `(x, y, 宽, 高)`，不是 `(左, 上, 右, 下)`。按后者解析，每个控件的宽高都是负数——之前 WPS 里那些 `-936x50` 就是这么来的。
 
+### 还有个坑：Chromium 的树是懒加载的，而且会自己关
+
+同一个 WorkBuddy 窗口，我先读到 **564 个节点 / 467 个有名控件**（一次 1.7 秒），五分钟后同一个窗口只剩 **9 个节点**。原因不在读法：Chromium 只在有辅助技术客户端请求时才建树，建完需要几秒到十几秒，客户端长时间不来又会关掉。
+
+所以读取时多了 `settle`：首读只拿到外壳就每 0.3 秒重读、最多等 8 秒，并把"等了几轮 / 第一轮几个"写进结果，上层能据此判断"这应用就是没开无障碍"，而不是瞎等：
+
+```jsonc
+{ "count": 0,
+  "settle": { "rounds": 3, "first_named": 0, "waited_ms": 1108, "class": "Chrome_WidgetWin_1" },
+  "verdict": "Electron/Chromium window whose accessibility is off ... relaunch it with --force-renderer-accessibility" }
+```
+
 ### 翻案二：微信能读——但不是读控件，是读像素
 
 微信 4.x 把整个界面画在一块 Direct2D 画布（`MMUIRenderSubWindowHW`）上，MSAA 只能问到 2 个子节点，UIA 是 0。这是应用自己的设计，没有第三条路。
@@ -137,7 +149,7 @@ local OCR (Windows.Media.Ocr, zh-Hans-CN)
 |----------|------|-----------|--------|
 | Win32 / WPF / UWP | 资源管理器、记事本、系统对话框 | 全部控件 + 名字 + 矩形 | UIA 批量读 |
 | Electron（应用开了 a11y） | 嘉立创 EDA 专业版 | 584 个节点，菜单/按钮/面板全有 | UIA 批量读 |
-| Electron（应用关了 a11y） | WorkBuddy 本身 | 只有窗口壳 | 本地 OCR |
+| Electron（应用关了 a11y） | WorkBuddy 本身 | 只有窗口壳 | 本地 OCR（或在快捷方式加 `--force-renderer-accessibility` 重启） |
 | Qt 自绘 | 微信 4.x、WPS 表格区 | 只有标题栏按钮 | 本地 OCR |
 | 游戏 / CAD 画布 | — | 只有像素 | 本地 OCR |
 
