@@ -42,7 +42,7 @@ def _dispatch(name: str, args: dict[str, Any]) -> Any:
     return call_tool(name, args)
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "wincontrol", "version": "0.6.3"}
+SERVER_INFO = {"name": "wincontrol", "version": "0.6.4"}
 
 
 def _send(msg: dict[str, Any]) -> None:

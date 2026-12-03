@@ -56,6 +56,7 @@ PHONE_HELP = """用法：wincontrol phone <命令> [参数]
   swipe <x1> <y1> <x2> <y2> [ms]
   key <home|back|enter|...>    按键
   text "<内容>" [--submit] [--clear]
+  say "联系人" "内容" [--dry]   一条命令跑完：找聊天→打字→发送→回读确认
   ocr                          界面读不出树时用本地 OCR 兜底
   wake                         点亮并解锁
   apps [关键字]                已安装第三方应用
@@ -161,6 +162,16 @@ def _phone_cli(argv: list[str]) -> None:
             print("\n".join(out["packages"]))
         elif cmd == "open":
             print(json.dumps(phone.open_app(rest[0]), ensure_ascii=False))
+        elif cmd == "say":
+            from .phone_flow import say
+            if len(rest) < 2:
+                print('用法：phone say "联系人" "要说的话"  [--dry 只打字不发送]')
+                sys.exit(2)
+            out = say(rest[0], " ".join(rest[1:]),
+                      send="dry" not in flags)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            if not out.get("ok"):
+                sys.exit(1)
         elif cmd == "keyboard":
             print(json.dumps(phone.install_keyboard(), ensure_ascii=False))
         else:

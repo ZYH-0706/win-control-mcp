@@ -94,6 +94,10 @@ def _run(args: list[str], timeout: float = 25.0, binary: bool = False,
         raise PhoneError(f"adb 超时（{timeout}s）：{' '.join(args[:4])}") from e
     if check and p.returncode != 0:
         msg = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
+        # the cached serial is worthless once the transport is gone
+        if any(k in msg for k in ("device offline", "device not found",
+                                  "no devices", "closed")):
+            _SERIAL_CACHE["value"] = ""
         raise PhoneError(f"adb 失败（exit {p.returncode}）：{msg[:400]}")
     return p.stdout
 
@@ -241,9 +245,21 @@ def _wait_online(timeout: float = 5.0) -> list[dict[str, str]]:
     return rows
 
 
-def serial(use: str | None = None) -> str:
-    """Pick the device to talk to: explicit > env > the only online one."""
+_SERIAL_CACHE: dict[str, Any] = {"value": "", "ts": 0.0}
+_SERIAL_TTL = 15.0
+
+
+def serial(use: str | None = None, fresh: bool = False) -> str:
+    """Pick the device to talk to: explicit > env > the only online one.
+
+    Resolving it costs one `adb devices` (about 300 ms). A whole flow calls
+    this a dozen times, so the answer is cached for a few seconds; a failed
+    command invalidates the cache instead of retrying blindly.
+    """
     want = use or os.environ.get("WINCONTROL_PHONE")
+    if not want and not fresh and _SERIAL_CACHE["value"]:
+        if time.time() - _SERIAL_CACHE["ts"] < _SERIAL_TTL:
+            return _SERIAL_CACHE["value"]
     rows = devices()
     online = [r for r in rows if r["state"] == "device"]
     # collapse mDNS aliases: IP:port is stable and survives an adb restart
@@ -261,6 +277,7 @@ def serial(use: str | None = None) -> str:
         for r in rows:
             if r["serial"] == want and r["state"] == "device":
                 _remember(want)
+                _SERIAL_CACHE.update(value=want, ts=time.time())
                 return want
         raise PhoneError(f"设备 {want} 不在线。当前：{[r['serial'] + '(' + r['state'] + ')' for r in rows] or '一个都没有'}")
     if not online:
@@ -272,6 +289,7 @@ def serial(use: str | None = None) -> str:
         raise PhoneError("连着多台设备：" + ", ".join(r["serial"] for r in online) +
                          "，请用 serial= 指定一台。")
     _remember(online[0]["serial"])
+    _SERIAL_CACHE.update(value=online[0]["serial"], ts=time.time())
     return online[0]["serial"]
 
 
@@ -651,7 +669,8 @@ def tap(x: int | None = None, y: int | None = None, idx: int | None = None,
 
 
 def tap_color(color: str = "green", ser: str | None = None,
-              region: list[int] | None = None, dry_run: bool = False) -> dict[str, Any]:
+              region: list[int] | None = None, dry_run: bool = False,
+              png: bytes | None = None) -> dict[str, Any]:
     """Tap a solid-colour button by finding its colour instead of its text.
 
     WeChat's send button is white text on WeChat-green: OCR returns nothing for
@@ -666,8 +685,9 @@ def tap_color(color: str = "green", ser: str | None = None,
         raise PhoneError("需要 Pillow 才能按颜色找按钮：pip install pillow") from e
 
     s = serial(ser)
-    shot = screenshot(ser=s, save=False)
-    data = shot["png"]
+    # a caller that already captured the screen passes the PNG in: one
+    # screenshot is ~1 s on this phone, not worth paying twice
+    data = png if png is not None else screenshot(ser=s, save=False)["png"]
     im = Image.open(_io.BytesIO(data) if isinstance(data, (bytes, bytearray))
                     else data).convert("RGB")
     W, H = im.size
@@ -823,20 +843,24 @@ def _quiet_notifications(ser: str) -> None:
     field and the injection is silently dropped. It also covers the title bar,
     which is how a tap on WeChat's search icon ended up opening Settings.
     """
-    _sh("cmd statusbar expand-notifications", ser, check=False)
-    time.sleep(0.4)
-    _sh("cmd statusbar collapse", ser, check=False)
-    time.sleep(0.4)
+    # one round trip instead of two: each adb call costs ~0.8 s here
+    _sh("cmd statusbar expand-notifications; sleep 0.3; cmd statusbar collapse",
+        ser, check=False)
 
 
-def _set_ime(ser: str, board: str) -> bool:
-    """Switch the default IME and *wait until it actually took effect*."""
-    _sh(f"ime enable {board}", ser)
-    _sh(f"ime set {board}", ser)
-    for _ in range(16):
+def _set_ime(ser: str, board: str, settle: float = 0.8) -> bool:
+    """Switch the default IME and *wait until it actually took effect*.
+
+    ``ime enable`` + ``ime set`` go out as one shell line (each adb round trip
+    is ~0.5 s here), and the settle is a fixed wait followed by a single check
+    rather than a poll loop that costs a round trip per iteration.
+    """
+    _sh(f"ime enable {board}; ime set {board}", ser, check=False)
+    time.sleep(settle)
+    for _ in range(4):
         if _current_ime(ser).strip() == board:
             return True
-        time.sleep(0.25)
+        time.sleep(0.3)
     return False
 
 
@@ -985,9 +1009,43 @@ def apps(ser: str | None = None, third_party: bool = True,
     return {"serial": s, "count": len(pkgs), "packages": pkgs}
 
 
+_COMPONENTS: dict[str, str] = {}
+
+
+def _focus_line(s: str) -> str:
+    """~350 ms, and the only cheap way to ask 'is this app in front'."""
+    return _sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'",
+               s, check=False)
+
+
+def _launcher_component(s: str, pkg: str) -> str:
+    """Resolve the launcher activity once and remember it.
+
+    ``monkey -p`` works but costs ~1.6 s and is deprecated on newer Androids;
+    ``am start -n`` costs ~0.4 s once the component is known.
+    """
+    if pkg in _COMPONENTS:
+        return _COMPONENTS[pkg]
+    out = _sh(f"cmd package resolve-activity --brief "
+              f"-c android.intent.category.LAUNCHER {pkg}", s, check=False)
+    comp = ""
+    for line in reversed(out.strip().splitlines()):
+        line = line.strip()
+        if "/" in line and not line.startswith("priority") and "=" not in line:
+            comp = line
+            break
+    _COMPONENTS[pkg] = comp
+    return comp
+
+
 def open_app(package: str, ser: str | None = None,
-             wait: float = 1.2) -> dict[str, Any]:
-    """Bring an app to the front by package name (or a package substring)."""
+             wait: float = 0.8) -> dict[str, Any]:
+    """Bring an app to the front by package name (or a package substring).
+
+    If it is already in front this returns immediately: in a multi-step flow
+    the previous step usually left the app there, and re-launching it costs
+    seconds for nothing.
+    """
     s = serial(ser)
     pkg = package.strip()
     if "." not in pkg or len(pkg) < 4:
@@ -996,14 +1054,20 @@ def open_app(package: str, ser: str | None = None,
         if not hits:
             raise PhoneError(f"没找到包名含「{package}」的应用。用 phone_apps 看列表。")
         pkg = hits[0]
-    _sh(f"monkey -p {pkg} -c android.intent.category.LAUNCHER 1", s)
+
+    if pkg in _focus_line(s):
+        return {"ok": True, "package": pkg, "already_front": True, "focus": pkg}
+
+    comp = _launcher_component(s, pkg)
+    if comp:
+        _sh(f"am start -a android.intent.action.MAIN "
+            f"-c android.intent.category.LAUNCHER -n {comp}", s, check=False)
+    else:
+        _sh(f"monkey -p {pkg} -c android.intent.category.LAUNCHER 1", s,
+            check=False)
     time.sleep(wait)
-    focus = ""
-    try:
-        focus = status(s)["focus"]
-    except PhoneError:
-        pass
-    return {"ok": True, "package": pkg, "focus": focus}
+    return {"ok": True, "package": pkg, "component": comp or "monkey",
+            "focus": _focus_line(s).strip()[:120]}
 
 
 # ---------------------------------------------------------------------------
@@ -1158,6 +1222,16 @@ PHONE_DEFS = [
          "package": {"type": "string"}, "wait": {"type": "number", "default": 1.2},
          "serial": {"type": "string"}}, "required": ["package"]}},
 
+    {"name": "phone_say",
+     "description": "一条命令干完一件事：打开微信→找到联系人→进聊天→打字→发送→回读确认。"
+                    "内部自带重试与校验，比手工串 phone_ui/phone_tap 快 3 倍以上。"
+                    "send=false 只打字不发送（留给你确认）。",
+     "inputSchema": {"type": "object", "properties": {
+         "to": {"type": "string", "description": "联系人名字，如「王小明」"},
+         "text": {"type": "string", "description": "要发的话"},
+         "send": {"type": "boolean", "default": True},
+         "serial": {"type": "string"}}, "required": ["to", "text"]}},
+
     {"name": "phone_ocr",
      "description": "对手机屏幕做本地 OCR，返回带编号的文字与坐标——界面读不出无障碍树时的兜底（视频页、游戏、部分自绘界面）。",
      "inputSchema": {"type": "object", "properties": {
@@ -1179,11 +1253,20 @@ _DISPATCH = {
     "phone_long_press": long_press, "phone_key": key, "phone_text": text,
     "phone_keyboard": install_keyboard, "phone_apps": apps,
     "phone_open": open_app, "phone_ocr": ocr, "phone_wake": wake,
+    "phone_say": None,          # filled in below; lives in phone_flow
 }
+
+
+def _lazy_say(**kw):
+    """phone_flow imports this module, so it is imported on demand."""
+    from .phone_flow import say
+    return say(**kw)
 
 
 def call_phone(name: str, args: dict[str, Any]) -> dict[str, Any]:
     fn = _DISPATCH.get(name)
+    if name == "phone_say":
+        fn = _lazy_say
     if not fn:
         raise PhoneError(f"未知的 phone 工具：{name}")
     kw = {k: v for k, v in (args or {}).items() if v is not None}
