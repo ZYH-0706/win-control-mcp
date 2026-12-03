@@ -137,6 +137,32 @@ def action_probe() -> dict:
             "menu_opened": after > base["count"]}
 
 
+def phone_report() -> dict:
+    """Android side: is adb there, is a device attached, what does it say."""
+    try:
+        from . import phone as ph
+
+        adb = ph.adb_path()
+        devs = ph.devices()
+        online = [d for d in devs if d["state"] == "device"]
+        out: dict = {"adb": adb, "devices": devs, "connected": bool(online)}
+        if online:
+            st = ph.status(online[0]["serial"])
+            out.update({"model": st["model"], "android": st["android"],
+                        "screen": st["screen"], "focus": st["focus"],
+                        "awake": st["awake"], "adbkeyboard": st["adbkeyboard"]})
+            try:
+                t0 = time.time()
+                m = ph.ui(online[0]["serial"], limit=600)
+                out["ui_controls"] = m["count"]
+                out["ui_ms"] = round((time.time() - t0) * 1000)
+            except Exception as e:  # noqa: BLE001
+                out["ui_error"] = str(e)[:160]
+        return out
+    except Exception as e:  # noqa: BLE001
+        return {"adb": None, "connected": False, "error": str(e)[:160]}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="wincontrol.selftest")
     ap.add_argument("--json", action="store_true", help="print JSON only")
@@ -148,8 +174,10 @@ def main(argv: list[str] | None = None) -> int:
     locked = _locked()
     rows = window_report()
     bench = ocr_benchmark()
+    ph = phone_report()
     report = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "env": env,
-              "locked_session": locked, "windows": rows, "ocr": bench}
+              "locked_session": locked, "windows": rows, "ocr": bench,
+              "phone": ph}
     if args.actions:
         report["action_probe"] = action_probe()
 
@@ -185,6 +213,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {k:<20} error: {v['error'][:50]}")
     for f in bench["files"]:
         print(f"  {f['file']:<20} {f['lines']:>4} lines  {f['ms']:>5} ms")
+    print()
+    if ph.get("connected"):
+        print(f"android     {ph.get('model')}  Android {ph.get('android')}  "
+              f"{ph['screen']['width']}x{ph['screen']['height']}  "
+              f"awake={ph.get('awake')}")
+        if "ui_controls" in ph:
+            print(f"phone tree  {ph['ui_controls']} controls  {ph['ui_ms']} ms"
+                  f"   focus={ph.get('focus') or '-'}")
+        elif ph.get("ui_error"):
+            print(f"phone tree  unreadable: {ph['ui_error'][:90]}")
+        print(f"adbkeyboard {'installed' if ph.get('adbkeyboard') else 'not installed (Chinese input needs it)'}")
+    elif ph.get("adb"):
+        print(f"android     adb ok, no device attached  ({ph['adb']})")
+    else:
+        print(f"android     adb unavailable: {ph.get('error')}")
     if "action_probe" in report:
         a = report["action_probe"]
         print()

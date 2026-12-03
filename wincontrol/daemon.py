@@ -40,6 +40,7 @@ from .ui import UI_DEFS, call_ui
 from .anchors import ANCHOR_DEFS, call_anchor
 from .ocr import OCR_DEFS, call_ocr
 from .see import SEE_DEFS, call_see
+from .phone import PHONE_DEFS, call_phone
 from .arbitration import STATE
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,6 +60,9 @@ READ_TOOLS = {
     # the unified "look at it" entry point
     "see",
     "anchor_get", "anchor_list",
+    # phone reads: adb, no local mouse involved
+    "phone_status", "phone_shot", "phone_ui", "phone_find", "phone_apps",
+    "phone_ocr", "phone_wake", "phone_connect",
 }
 # UIA actions act on the control itself via a pattern, so they never move the
 # cursor -> they must NOT be gated on user mouse activity.
@@ -66,9 +70,14 @@ UI_ACTION_TOOLS = {"ui_click", "ui_set_value", "ui_focus"}
 ANCHOR_TOOLS = {"anchor_set", "anchor_delete"}
 MOUSE_TOOLS = {"move", "click", "click_image", "scroll", "anchor_click",
                "ocr_click"}
+# Phone actions never touch the local cursor either, so they must not be
+# suppressed just because the user is moving their mouse.
+PHONE_ACTION_TOOLS = {"phone_tap", "phone_swipe", "phone_long_press",
+                      "phone_key", "phone_text", "phone_keyboard", "phone_open"}
 READER_TOOLS = {"read_document", "search_files"}
 ALL_TOOLS = {t["name"]: t for t in (TOOL_DEFS + READER_DEFS + UI_DEFS
-                                    + ANCHOR_DEFS + OCR_DEFS + SEE_DEFS)}
+                                    + ANCHOR_DEFS + OCR_DEFS + SEE_DEFS
+                                    + PHONE_DEFS)}
 
 
 class Daemon:
@@ -121,6 +130,8 @@ class Daemon:
                     result = call_anchor(tool, args)
                 elif tool in READER_TOOLS:
                     result = call_reader(tool, args)
+                elif tool.startswith("phone_"):
+                    result = call_phone(tool, args)
                 else:
                     result = call_tool(tool, args)
             elif tool in ANCHOR_TOOLS:
@@ -140,6 +151,17 @@ class Daemon:
                 STATE.set_step(f"acting: {tool}")
                 STATE.count_write()
                 result = call_ui(tool, args)
+            elif tool in PHONE_ACTION_TOOLS:
+                # Driving the phone never moves the local cursor, so the same
+                # reasoning as UI_ACTION_TOOLS applies: only the kill switch
+                # and interrupt may stop it.
+                if not STATE.gate(block_if_user_active=False):
+                    self.emit("blocked", f"{tool} blocked (paused/interrupted)", tool=tool)
+                    return {"ok": False, "skipped": True,
+                            "reason": "blocked by arbitration (paused/interrupted)"}
+                STATE.set_step(f"phone: {tool}")
+                STATE.count_write()
+                result = call_phone(tool, args)
             else:
                 # WRITE path: go through arbitration gate
                 if not STATE.gate(block_if_user_active=tool in MOUSE_TOOLS):

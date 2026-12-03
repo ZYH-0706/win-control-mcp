@@ -8,6 +8,49 @@
 
 📖 **中文使用说明书**：[docs/使用说明书.html](docs/使用说明书.html)（含界面截图、每个按钮用法、实战例子、安全须知、FAQ）
 
+## 🆕 v0.6 安卓手机：同一套思路，换了个操作系统
+
+Windows 那套靠 UI Automation 读控件树；手机上 Adb 提供了完全对应的三件套，
+所以 `wincontrol phone ...` 是把同一件事在安卓上再做一遍，**不是录屏 + 视觉猜坐标**：
+
+| 要做的事 | Windows | Android（新增） |
+|---|---|---|
+| 看屏幕 | `screenshot` | `phone_shot`（`screencap` 原生分辨率） |
+| 读界面 | `ui_map`（UIA 控件树） | `phone_ui`（`uiautomator dump`） |
+| 点 | `ui_click(idx)` | `phone_tap(idx=..)` |
+| 打字 | `type_text` | `phone_text`（中文走 ADBKeyboard 注入） |
+| 读不到时 | 本地 OCR | `phone_ocr`（同一套 Windows.Media.Ocr） |
+
+```bash
+wincontrol phone status                 # 连上没有／型号／分辨率／当前前台 App
+wincontrol phone ui --clickable         # 这一屏哪些东西能点
+wincontrol phone tap "发送"              # 按文字点，不写坐标
+wincontrol phone text "你好" --submit    # 输入并回车
+wincontrol phone open com.tencent.mm    # 把微信调到前台
+```
+
+**连接方式**（手机上不用装 App，只开系统自带的调试开关）：
+
+1. 设置 → 关于手机 → 连点「版本号」7 次 → 开发者选项
+2. 开发者选项 → **USB 调试** 打开 → 插数据线（首次手机上点「允许」）
+3. 想无线：开发者选项 → **无线调试** → 「使用配对码配对设备」拿到 `IP:端口` + 6 位码
+   ```bash
+   wincontrol phone pair 192.168.1.7:37261 123456
+   wincontrol phone connect 192.168.1.7:5555
+   ```
+
+**两个必须知道的实话**：
+
+- **中文打不进去是安卓的限制，不是 bug。** `adb input text` 只认 ASCII，中文要么被丢掉
+  要么变成问号。解法是 ADBKeyboard（开源、50KB）：`wincontrol phone keyboard` 装上，
+  之后我只在注入那一刻把输入法切过去、完事切回你原来的输入法。
+- **有些界面读不出控件树**（视频播放页、部分游戏的锁屏）。`uiautomator dump` 会返回
+  `null root node`，报错和"截屏坏了"一模一样。这时用 `phone_ocr` 走像素兜底，或者
+  `phone_key back` 退回上一屏再读——不要在这一页死磕。
+
+离线自检（不插手机也能跑，验证解析与坐标换算）：
+`python -m wincontrol.phone_selftest`
+
 ## 🆕 常驻后台 Daemon（实时交互 + 鼠标仲裁 + 无截图读取）
 
 v0.2 新增一个**常驻后台服务**，把"一次性命令"升级成"实时可控的 AI 操作底座"：

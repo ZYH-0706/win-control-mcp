@@ -18,12 +18,14 @@ from .ui import UI_DEFS, call_ui
 from .anchors import ANCHOR_DEFS, call_anchor
 from .ocr import OCR_DEFS, call_ocr
 from .see import SEE_DEFS, call_see
+from .phone import PHONE_DEFS, call_phone
 
 UI_TOOL_NAMES = {d["name"] for d in UI_DEFS}
 ANCHOR_TOOL_NAMES = {d["name"] for d in ANCHOR_DEFS}
 OCR_TOOL_NAMES = {d["name"] for d in OCR_DEFS}
 SEE_TOOL_NAMES = {d["name"] for d in SEE_DEFS}
-ALL_DEFS = TOOL_DEFS + UI_DEFS + ANCHOR_DEFS + OCR_DEFS + SEE_DEFS
+PHONE_TOOL_NAMES = {d["name"] for d in PHONE_DEFS}
+ALL_DEFS = TOOL_DEFS + UI_DEFS + ANCHOR_DEFS + OCR_DEFS + SEE_DEFS + PHONE_DEFS
 
 
 def _dispatch(name: str, args: dict[str, Any]) -> Any:
@@ -35,10 +37,12 @@ def _dispatch(name: str, args: dict[str, Any]) -> Any:
         return call_ocr(name, args)
     if name in SEE_TOOL_NAMES:
         return call_see(args)
+    if name in PHONE_TOOL_NAMES:
+        return call_phone(name, args)
     return call_tool(name, args)
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "wincontrol", "version": "0.5.1"}
+SERVER_INFO = {"name": "wincontrol", "version": "0.6.0"}
 
 
 def _send(msg: dict[str, Any]) -> None:

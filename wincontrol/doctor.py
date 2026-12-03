@@ -148,6 +148,31 @@ def report() -> dict[str, Any]:
     )
     out["daemon"] = running
 
+    # ---- 5. android ------------------------------------------------------
+    phone_info: dict[str, Any] = {}
+    try:
+        from . import phone
+
+        adb = phone.adb_path()
+        _line(OK, f"adb: {adb}")
+        devs = phone.devices()
+        online = [d for d in devs if d["state"] == "device"]
+        if online:
+            d = online[0]
+            _line(OK, f"手机: {d['serial']} {d['model'] or ''} 已连接"
+                      f"{'（还有 %d 台）' % (len(online) - 1) if len(online) > 1 else ''}")
+        elif devs:
+            _line(WARN, f"手机: 有 {len(devs)} 台但状态是 {devs[0]['state']}，"
+                        "手机上可能没点『允许 USB 调试』")
+        else:
+            _line(WARN, "手机: 没连上（可选）。要用就开开发者选项+USB调试，"
+                        "或 wincontrol phone connect 连无线调试")
+        phone_info = {"adb": adb, "devices": devs}
+    except Exception as exc:  # noqa: BLE001
+        _line(WARN, f"adb: 没有（可选，只影响 phone_* 工具）：{exc}")
+        phone_info = {"error": str(exc)}
+    out["phone"] = phone_info
+
     # ---- verdict ---------------------------------------------------------
     print()
     if registered and exe:
