@@ -303,10 +303,20 @@ daemon 执行 `/task` 时会在绑定窗口后**自动开启守护线程**，任
 ```bash
 git clone https://github.com/ZYH-0706/win-control-mcp.git
 cd win-control-mcp
-pip install -r requirements.txt   # 仅 Pillow
+pip install -e ".[uia,ocr]"      # 装成全局命令 + 控件树/本地OCR 依赖
 ```
 
+`-e` 会生成两个命令：`wincontrol`（CLI）和 `wincontrol-server`（MCP 服务）。
+装完在**任何目录**都能启动，不必先 `cd` 进项目。
+
+> 只要截图+点击？`pip install -e .` 就够（仅需 Pillow）。
+> `uia` 装 comtypes（读控件树），`ocr` 装 winrt-*（离线把像素读成文字）。
+
 需要 Windows 10 / 11，Python 3.10+。
+
+**截图和锚点存哪儿：** `%LOCALAPPDATA%\wincontrol\`（`shots/` 放截图，`anchors.json` 放锚点）。
+可用 `WINCONTROL_HOME` 改位置、`WINCONTROL_SHOTS` 单独改截图目录。
+**不再跟着当前工作目录跑**——MCP 服务是宿主程序从任意目录拉起来的，早先按 cwd 存图会把截图撒满磁盘，锚点也会"隔一个会话就丢"。
 
 ## 图形控制台（不用命令行）
 
@@ -335,31 +345,74 @@ python -m wincontrol.webui
 
 > 说明：面板是本地 HTTP 服务（只监听 127.0.0.1），数据不联网。不依赖 tkinter，WorkBuddy 自带的 Python 也能跑。
 
-## 作为 MCP Server 使用
+## 怎么在别处调用它
 
-### Claude Desktop / Codex / Gemini CLI
+三种情况，先对号入座。
 
-在对应配置里加入（把路径换成你的实际路径）：
+### 情况一：同一台电脑，新开一个任务
+
+装好后到 `~/.workbuddy/mcp.json` 登记一次（`command` 写**绝对路径**最稳）：
 
 ```json
 {
   "mcpServers": {
     "wincontrol": {
-      "command": "python",
-      "args": ["-m", "wincontrol.server"],
-      "cwd": "C:\\path\\to\\win-control-mcp"
+      "command": "C:/Users/<你>/AppData/Roaming/Python/Scripts/wincontrol-server.exe",
+      "args": []
     }
   }
 }
 ```
 
-配置后重启客户端，`wincontrol` 会出现在工具列表里。
+之后**每个新会话、每个工作区**都能用，不管当前目录在哪。
+如果 Scripts 目录已在 PATH 里，`command` 直接写 `wincontrol-server` 也行。
 
-### WorkBuddy / Claude Code
+改完必须做两件事，否则工具列表里不会出现：
+1. **重启宿主程序**（MCP 服务只在启动时加载）；
+2. 到连接器管理页，在右上角自定义连接器里对它点**「信任」**。
+
+### 情况二：换一台电脑
 
 ```bash
-claude mcp add --transport stdio wincontrol -- python -m wincontrol.server
+git clone https://github.com/ZYH-0706/win-control-mcp.git
+cd win-control-mcp
+pip install -e ".[uia,ocr]"
+where wincontrol-server          # 拿到 exe 绝对路径，填进上面的 JSON
 ```
+
+没装 Python？装个 [uv](https://docs.astral.sh/uv/) 可以免安装直接跑：
+
+```bash
+uvx --from git+https://github.com/ZYH-0706/win-control-mcp wincontrol-server
+```
+
+### 情况三：别的 MCP 客户端（Claude Desktop / Cursor / Codex）
+
+同一个 exe，配置写法一致：
+
+```json
+{
+  "mcpServers": {
+    "wincontrol": { "command": "wincontrol-server", "args": [] }
+  }
+}
+```
+
+Claude Code 一行：
+
+```bash
+claude mcp add --transport stdio wincontrol -- wincontrol-server
+```
+
+### 一句话记法
+
+| 场景 | 要做什么 |
+|------|----------|
+| 同机、新任务 | 登记过一次 → 直接用 |
+| 同机、但工具没出现 | 重启 + 在连接器里信任 |
+| 换电脑 | clone → `pip install -e ".[uia,ocr]"` → 改 JSON 路径 |
+| 不想装环境 | `uvx --from git+...` |
+| 只想手动跑一次 | `wincontrol-server`、`python -m wincontrol.server`、或双击 `启动控制台.bat` |
 
 ## 直接用 CLI 测试
 

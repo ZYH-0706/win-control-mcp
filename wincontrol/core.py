@@ -38,6 +38,32 @@ def _enable_dpi_awareness() -> None:
 _enable_dpi_awareness()
 
 u32 = ctypes.windll.user32
+
+
+# ---------------------------------------------------------------------------
+# Where generated files live.
+#
+# Screenshots and the anchor memory MUST NOT depend on the current working
+# directory: an MCP server is started by the host app from whatever folder it
+# happens to sit in, so cwd-relative paths scattered JPEGs all over the disk
+# and made anchors "disappear" between sessions. Both now live in one stable
+# per-user folder, overridable with WINCONTROL_HOME.
+# ---------------------------------------------------------------------------
+def data_dir() -> str:
+    """Stable per-user data folder (created on demand)."""
+    base = os.environ.get("WINCONTROL_HOME")
+    if not base:
+        root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        base = os.path.join(root, "wincontrol")
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
+def shot_dir() -> str:
+    """Folder for screenshots (``WINCONTROL_SHOTS`` wins, else data_dir/shots)."""
+    d = os.environ.get("WINCONTROL_SHOTS") or os.path.join(data_dir(), "shots")
+    os.makedirs(d, exist_ok=True)
+    return d
 k32 = ctypes.windll.kernel32
 
 # CRITICAL on 64-bit Python: without explicit prototypes ctypes assumes
@@ -313,7 +339,7 @@ def screenshot(path: str | None = None, max_width: int = 1600,
 
     if path is None:
         safe = time.strftime("%Y%m%d_%H%M%S")
-        path = os.path.join(os.getcwd(), f"wincontrol_shot_{safe}.png")
+        path = os.path.join(shot_dir(), f"wincontrol_shot_{safe}.png")
     path = os.path.abspath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     img.save(path)

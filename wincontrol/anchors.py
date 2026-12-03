@@ -27,10 +27,19 @@ import os
 import time
 from typing import Any
 
-from .core import _hwnd_from_arg, _window_text, click, list_windows, screen_info
+from .core import (
+    _hwnd_from_arg,
+    _window_text,
+    click,
+    data_dir,
+    list_windows,
+    screen_info,
+)
 
-ANCHOR_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           ".anchors.json")
+
+def _anchor_file() -> str:
+    """Anchor memory path, resolved lazily so WINCONTROL_HOME is honoured."""
+    return os.path.join(data_dir(), "anchors.json")
 
 
 # ---------------------------------------------------------------------------
@@ -38,17 +47,18 @@ ANCHOR_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 # ---------------------------------------------------------------------------
 def _load() -> dict[str, Any]:
     try:
-        with open(ANCHOR_FILE, encoding="utf-8") as f:
+        with open(_anchor_file(), encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
 
 
 def _save(data: dict[str, Any]) -> None:
-    tmp = ANCHOR_FILE + ".tmp"
+    path = _anchor_file()
+    tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, ANCHOR_FILE)
+    os.replace(tmp, path)
 
 
 def _app_key(window: Any) -> str:
