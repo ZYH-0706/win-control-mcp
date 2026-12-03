@@ -51,6 +51,21 @@ wincontrol phone open com.tencent.mm    # 把微信调到前台
 离线自检（不插手机也能跑，验证解析与坐标换算）：
 `python -m wincontrol.phone_selftest`
 
+### 小米 / 红米（HyperOS）必看的两个开关
+
+这是实测踩出来的：**"USB 调试"打开 ≠ 能用**。HyperOS 把 adb 的能力拆成了三个开关，
+少一个就有一个具体动作失效，而且报错信息看起来跟权限毫无关系：
+
+| 你看到的现象 | 实际原因 | 要打开的开关 |
+|---|---|---|
+| 截图/读界面都正常，一点就报 `SecurityException: Injecting input events requires ... INJECT_EVENTS permission` | 系统禁止 adb 注入触摸事件 | 开发者选项 → **USB 调试（安全设置）** |
+| 装 APK 报 `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user` | 系统禁止 adb 安装应用 | 开发者选项 → **USB 安装** |
+
+两个开关在小米上都**要求先登录小米账号**（部分机型还要插卡联网），登录后才会从灰变亮。
+打开之后不用重启任何东西，下一条命令就生效。
+
+`wincontrol phone` 已经能识别第一种情况，会把 Java 堆栈翻译成上面这句人话，不会让你去猜。
+
 ## 🆕 常驻后台 Daemon（实时交互 + 鼠标仲裁 + 无截图读取）
 
 v0.2 新增一个**常驻后台服务**，把"一次性命令"升级成"实时可控的 AI 操作底座"：

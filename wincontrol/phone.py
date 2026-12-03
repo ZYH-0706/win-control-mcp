@@ -47,7 +47,13 @@ _FALLBACK_ADB = [
 ]
 _ADBKEY_BOARD = "com.android.adbkeyboard/.AdbIME"
 _ADBKEY_PKG = "com.android.adbkeyboard"
-_ADBKEY_URL = "https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk"
+_ADBKEY_URLS = [
+    # raw.githubusercontent.com is unreachable from a lot of CN networks; the
+    # jsDelivr mirror serves the same bytes from the same repo.
+    "https://cdn.jsdelivr.net/gh/senzhk/ADBKeyBoard@master/ADBKeyboard.apk",
+    "https://ghproxy.net/https://raw.githubusercontent.com/senzhk/ADBKeyBoard/master/ADBKeyboard.apk",
+    "https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk",
+]
 
 # last UI dump per serial, so phone_tap(idx=..) works without a second dump
 _LAST: dict[str, dict[str, Any]] = {}
@@ -114,30 +120,126 @@ def devices() -> list[dict[str, str]]:
     return rows
 
 
+def _is_mdns_alias(ser: str) -> bool:
+    """adb lists the same phone twice: `ip:port` and the mDNS service name.
+
+    Both are usable, but they are one device — counting them as two makes the
+    "give me a serial" check fire when there is nothing ambiguous at all.
+    """
+    return ser.endswith("._adb-tls-connect._tcp") or ".tcp" in ser
+
+
+def _state_file() -> str:
+    return os.path.join(data_dir(), "phone.json")
+
+
+def _remember(ser: str) -> None:
+    """Keep the last working address so a dead adb server can be revived."""
+    if not ser or ":" not in ser:
+        return
+    try:
+        with open(_state_file(), "w", encoding="utf-8") as f:
+            import json as _json
+            _json.dump({"last": ser, "when": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+    except Exception:
+        pass
+
+
+def _recall() -> str:
+    try:
+        import json as _json
+        with open(_state_file(), encoding="utf-8") as f:
+            return _json.load(f).get("last") or ""
+    except Exception:
+        return ""
+
+
+def _reconnect() -> list[str]:
+    """Bring a dead adb server back and re-attach the phone.
+
+    The service on 127.0.0.1:5037 can be reclaimed by the OS (or killed by a
+    parent process) at any moment, and when it dies the wireless transport dies
+    with it. Pairing survives in ~/.android/adbkey, so a plain `connect` is
+    enough — we just have to remember *where*.
+    """
+    tried: list[str] = []
+    cands = [os.environ.get("WINCONTROL_PHONE") or "", _recall()]
+    try:
+        out = _text(["mdns", "services"], timeout=8)
+        for line in out.splitlines():
+            if "_adb-tls-connect" in line:
+                cands.append(line.split()[-1])
+    except PhoneError:
+        pass
+    for a in cands:
+        if a and ":" in a and a not in tried:
+            tried.append(a)
+            try:
+                _text(["connect", a], timeout=15)
+            except PhoneError:
+                pass
+    return tried
+
+
+def _wait_online(timeout: float = 5.0) -> list[dict[str, str]]:
+    """Poll until something reports state=device (connect is not instant)."""
+    deadline = time.time() + timeout
+    rows = devices()
+    while time.time() < deadline:
+        if any(r["state"] == "device" for r in rows):
+            return rows
+        time.sleep(0.4)
+        rows = devices()
+    return rows
+
+
 def serial(use: str | None = None) -> str:
     """Pick the device to talk to: explicit > env > the only online one."""
     want = use or os.environ.get("WINCONTROL_PHONE")
     rows = devices()
     online = [r for r in rows if r["state"] == "device"]
+    # collapse mDNS aliases: IP:port is stable and survives an adb restart
+    ip_form = [r for r in online if not _is_mdns_alias(r["serial"])]
+    if ip_form:
+        online = ip_form
+    if not online:
+        _reconnect()
+        rows = _wait_online()
+        online = [r for r in rows if r["state"] == "device"]
+        ip_form = [r for r in online if not _is_mdns_alias(r["serial"])]
+        if ip_form:
+            online = ip_form
     if want:
-        for r in online:
-            if r["serial"] == want:
+        for r in rows:
+            if r["serial"] == want and r["state"] == "device":
+                _remember(want)
                 return want
         raise PhoneError(f"设备 {want} 不在线。当前：{[r['serial'] + '(' + r['state'] + ')' for r in rows] or '一个都没有'}")
     if not online:
         offline = [r for r in rows if r["state"] != "device"]
         hint = "（有设备但状态是 " + ",".join(r["state"] for r in offline) + "，手机上可能没点『允许调试』）" if offline else ""
         raise PhoneError("没有在线的安卓设备。" + hint +
-                         " 用数据线插上并开 USB 调试，或者用 phone_connect 连无线调试。")
+                         " 用数据线插上并开 USB 调试，或者用 phone connect 连无线调试。")
     if len(online) > 1:
         raise PhoneError("连着多台设备：" + ", ".join(r["serial"] for r in online) +
                          "，请用 serial= 指定一台。")
-    return online[0]
+    _remember(online[0]["serial"])
+    return online[0]["serial"]
 
 
 def _sh(cmd: str, ser: str | None = None, timeout: float = 25.0) -> str:
     """Run a shell string *on the device* (adb joins argv, so send one string)."""
-    return _text(["-s", ser or serial(), "shell", cmd], timeout=timeout)
+    s = ser or serial()
+    try:
+        return _text(["-s", s, "shell", cmd], timeout=timeout)
+    except PhoneError as e:
+        msg = str(e).lower()
+        if "not found" in msg or "offline" in msg or "no devices" in msg:
+            # the transport dropped mid-flight: rebuild it and retry once
+            _reconnect()
+            s = serial(s)
+            return _text(["-s", s, "shell", cmd], timeout=timeout)
+        raise
 
 
 def _q(s: str) -> str:
@@ -413,6 +515,25 @@ def find(text: str | None = None, ser: str | None = None, rid: str | None = None
 # ---------------------------------------------------------------------------
 # actions
 # ---------------------------------------------------------------------------
+_INJECT_HINT = (
+    "手机拒绝了模拟触摸（INJECT_EVENTS 权限被拦）。这不是代码问题：\n"
+    "  HyperOS / MIUI 需要额外打开 开发者选项 → 『USB 调试（安全设置）』，\n"
+    "  该开关通常要求登录小米账号（部分机型还要插卡联网）才能打开。\n"
+    "  打开后重试即可；只开『USB 调试』是不够的。"
+)
+
+
+def _inject(cmd: str, ser: str | None = None) -> str:
+    """Run an `input ...` command, translating the MIUI security block."""
+    try:
+        return _sh(cmd, ser)
+    except PhoneError as e:
+        msg = str(e)
+        if "INJECT_EVENTS" in msg or "SecurityException" in msg:
+            raise PhoneError(_INJECT_HINT) from e
+        raise
+
+
 def tap(x: int | None = None, y: int | None = None, idx: int | None = None,
         text: str | None = None, ser: str | None = None,
         exact: bool = False) -> dict[str, Any]:
@@ -439,7 +560,7 @@ def tap(x: int | None = None, y: int | None = None, idx: int | None = None,
             target = dict(target, stale_warning=f"这份界面是 {age:.0f}s 前的，键盘一弹坐标就会偏")
     if x is None or y is None:
         raise PhoneError("给 x,y 或 idx= 或 text=。")
-    _sh(f"input tap {int(x)} {int(y)}", s)
+    _inject(f"input tap {int(x)} {int(y)}", s)
     out: dict[str, Any] = {"ok": True, "x": int(x), "y": int(y), "serial": s}
     if target:
         out["target"] = {k: target.get(k) for k in ("text", "desc", "class", "id", "bounds") if target.get(k)}
@@ -450,14 +571,14 @@ def tap(x: int | None = None, y: int | None = None, idx: int | None = None,
 
 def long_press(x: int, y: int, ms: int = 700, ser: str | None = None) -> dict[str, Any]:
     s = serial(ser)
-    _sh(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} {int(ms)}", s)
+    _inject(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} {int(ms)}", s)
     return {"ok": True, "x": x, "y": y, "ms": ms}
 
 
 def swipe(x1: int, y1: int, x2: int, y2: int, ms: int = 300,
           ser: str | None = None) -> dict[str, Any]:
     s = serial(ser)
-    _sh(f"input swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} {int(ms)}", s)
+    _inject(f"input swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} {int(ms)}", s)
     return {"ok": True, "from": [x1, y1], "to": [x2, y2], "ms": ms}
 
 
@@ -478,9 +599,9 @@ def key(name: str | int, ser: str | None = None) -> dict[str, Any]:
     s = serial(ser)
     code = KEYS.get(str(name).lower(), name)
     if isinstance(code, int) or str(code).isdigit():
-        _sh(f"input keyevent {int(code)}", s)
+        _inject(f"input keyevent {int(code)}", s)
         return {"ok": True, "key": int(code)}
-    _sh(f"input keyevent {code}", s)
+    _inject(f"input keyevent {code}", s)
     return {"ok": True, "key": code}
 
 
@@ -502,20 +623,31 @@ def _has_keyboard(ser: str) -> bool:
 
 
 def install_keyboard(ser: str | None = None, url: str | None = None) -> dict[str, Any]:
-    """Install + enable ADBKeyboard so Chinese can be injected. ~50 KB, open source."""
+    """Install + enable ADBKeyboard so Chinese can be injected. ~17 KB, open source."""
     s = serial(ser)
     dest = os.path.join(data_dir(), "ADBKeyboard.apk")
-    if not os.path.exists(dest):
+    if not os.path.exists(dest) or os.path.getsize(dest) < 5000:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        try:
-            urllib.request.urlretrieve(url or _ADBKEY_URL, dest)
-        except Exception as e:  # noqa: BLE001
-            raise PhoneError(f"下载 ADBKeyboard.apk 失败：{e}。可手动去 github.com/senzhk/ADBKeyBoard "
-                             f"下载后放这里：{dest}") from e
-    out = _text(["install", "-r", dest], timeout=90).strip()
+        last = ""
+        for u in ([url] if url else _ADBKEY_URLS):
+            try:
+                with urllib.request.urlopen(u, timeout=45) as r, open(dest, "wb") as f:
+                    f.write(r.read())
+                if os.path.getsize(dest) > 5000:
+                    break
+            except Exception as e:  # noqa: BLE001
+                last = f"{u} -> {e}"
+        if not os.path.exists(dest) or os.path.getsize(dest) < 5000:
+            raise PhoneError(f"下载 ADBKeyboard.apk 失败（{last}）。可手动下载后放这里：{dest}")
+    out = _text(["-s", s, "install", "-r", dest], timeout=120).strip()
     _sh(f"ime enable {_ADBKEY_BOARD}", s)
-    return {"ok": "Success" in out or "success" in out, "install": out,
-            "apk": dest, "note": "装好了；输入中文时我只在注入的那一刻切过去，完了切回你自己的输入法。"}
+    ok = "Success" in out
+    res: dict[str, Any] = {"ok": ok, "install": out[-300:], "apk": dest,
+                           "board": _ADBKEY_BOARD}
+    if not ok:
+        res["hint"] = ("小米/红米会拦 adb 安装：设置 → 开发者选项 → 打开『USB 安装』"
+                       "（可能要求登录小米账号），手机上弹出确认框时点允许。")
+    return res
 
 
 def text(content: str, ser: str | None = None, submit: bool = False,
@@ -533,7 +665,7 @@ def text(content: str, ser: str | None = None, submit: bool = False,
 
     if ascii_only:
         payload = content.replace(" ", "%s")
-        _sh(f"input text {_q(payload)}", s)
+        _inject(f"input text {_q(payload)}", s)
         info["method"] = "input text"
     else:
         if not _has_keyboard(s):
@@ -558,7 +690,7 @@ def text(content: str, ser: str | None = None, submit: bool = False,
         info["ime_restored"] = prev if switched else "（本来就是它）"
     if submit:
         time.sleep(0.25)
-        _sh("input keyevent KEYCODE_ENTER", s)
+        _inject("input keyevent KEYCODE_ENTER", s)
         info["submitted"] = True
     return {"ok": True, **info}
 
