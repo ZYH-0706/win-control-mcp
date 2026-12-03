@@ -76,7 +76,7 @@ def _phone_cli(argv: list[str]) -> None:
     for a in list(rest):
         if "=" in a:
             k, v = a.split("=", 1)
-            if k in ("idx", "limit", "scale", "serial", "wait", "ms"):
+            if k in ("idx", "limit", "scale", "serial", "wait", "ms", "x", "y"):
                 kv[k] = _coerce(v)
                 rest.remove(a)
 
@@ -141,7 +141,8 @@ def _phone_cli(argv: list[str]) -> None:
             print(json.dumps(phone.key(rest[0]), ensure_ascii=False))
         elif cmd == "text":
             print(json.dumps(phone.text(rest[0], submit="submit" in flags,
-                                        clear="clear" in flags),
+                                        clear="clear" in flags,
+                                        x=kv.get("x"), y=kv.get("y")),
                              ensure_ascii=False))
         elif cmd == "ocr":
             out = phone.ocr(scale=kv.get("scale", 1.0))

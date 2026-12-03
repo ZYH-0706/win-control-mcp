@@ -84,21 +84,22 @@ def adb_path() -> str:
         "或者把 adb.exe 路径写进环境变量 ADB。")
 
 
-def _run(args: list[str], timeout: float = 25.0, binary: bool = False) -> bytes:
+def _run(args: list[str], timeout: float = 25.0, binary: bool = False,
+         check: bool = True) -> bytes:
     cmd = [adb_path()] + args
     try:
         p = subprocess.run(cmd, capture_output=True, timeout=timeout,
                            creationflags=_CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired as e:
         raise PhoneError(f"adb 超时（{timeout}s）：{' '.join(args[:4])}") from e
-    if p.returncode != 0:
+    if check and p.returncode != 0:
         msg = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
         raise PhoneError(f"adb 失败（exit {p.returncode}）：{msg[:400]}")
-    return p.stdout if binary else p.stdout
+    return p.stdout
 
 
-def _text(args: list[str], timeout: float = 25.0) -> str:
-    return _run(args, timeout=timeout).decode("utf-8", "replace")
+def _text(args: list[str], timeout: float = 25.0, check: bool = True) -> str:
+    return _run(args, timeout=timeout, check=check).decode("utf-8", "replace")
 
 
 def devices() -> list[dict[str, str]]:
@@ -154,13 +155,45 @@ def _recall() -> str:
         return ""
 
 
+def _scan_ports(ip: str, lo: int = 30000, hi: int = 62000) -> list[int]:
+    """Find the wireless-debugging port when the phone forgot ours.
+
+    The port is random and changes on every reboot / toggle, so a remembered
+    address can go stale. mDNS would solve this, but it needs Bonjour, which a
+    plain Windows box usually does not have. A scan of the ephemeral range takes
+    ~12s and is the reliable fallback.
+    """
+    import asyncio
+
+    async def probe(port: int, sem, out: list[int]) -> None:
+        async with sem:
+            try:
+                _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), 0.4)
+                w.close()
+                out.append(port)
+            except Exception:  # noqa: BLE001 - closed port, that is the point
+                pass
+
+    async def run() -> list[int]:
+        sem = asyncio.Semaphore(1500)
+        out: list[int] = []
+        await asyncio.gather(*[probe(p, sem, out) for p in range(lo, hi)])
+        return sorted(out)
+
+    try:
+        return asyncio.run(run())
+    except RuntimeError:
+        return []          # already inside an event loop; caller can retry later
+
+
 def _reconnect() -> list[str]:
     """Bring a dead adb server back and re-attach the phone.
 
     The service on 127.0.0.1:5037 can be reclaimed by the OS (or killed by a
     parent process) at any moment, and when it dies the wireless transport dies
     with it. Pairing survives in ~/.android/adbkey, so a plain `connect` is
-    enough — we just have to remember *where*.
+    enough — we just have to remember *where*. If the phone was rebooted the
+    port moved, so fall back to scanning.
     """
     tried: list[str] = []
     cands = [os.environ.get("WINCONTROL_PHONE") or "", _recall()]
@@ -178,6 +211,21 @@ def _reconnect() -> list[str]:
                 _text(["connect", a], timeout=15)
             except PhoneError:
                 pass
+
+    if not any(r["state"] == "device" for r in devices()):
+        ip = (tried[0] if tried else _recall()).split(":")[0]
+        if ip and ip.count(".") == 3:
+            for p in _scan_ports(ip):
+                addr = f"{ip}:{p}"
+                if addr in tried:
+                    continue
+                tried.append(addr)
+                try:
+                    _text(["connect", addr], timeout=8)
+                except PhoneError:
+                    continue
+                if any(r["state"] == "device" for r in devices()):
+                    break
     return tried
 
 
@@ -227,11 +275,16 @@ def serial(use: str | None = None) -> str:
     return online[0]["serial"]
 
 
-def _sh(cmd: str, ser: str | None = None, timeout: float = 25.0) -> str:
-    """Run a shell string *on the device* (adb joins argv, so send one string)."""
+def _sh(cmd: str, ser: str | None = None, timeout: float = 25.0,
+        check: bool = True) -> str:
+    """Run a shell string *on the device* (adb joins argv, so send one string).
+
+    ``check=False`` matters for anything that pipes into grep: no match means
+    exit 1, and a diagnostic probe must not be mistaken for a broken device.
+    """
     s = ser or serial()
     try:
-        return _text(["-s", s, "shell", cmd], timeout=timeout)
+        return _text(["-s", s, "shell", cmd], timeout=timeout, check=check)
     except PhoneError as e:
         msg = str(e).lower()
         if "not found" in msg or "offline" in msg or "no devices" in msg:
@@ -283,14 +336,14 @@ def status(ser: str | None = None) -> dict[str, Any]:
     width, height = (int(m[-1][0]), int(m[-1][1])) if m else (0, 0)
     focus = ""
     try:
-        d = _sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", s)
+        d = _sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", s, check=False)
         mm = re.search(r"([\w.]+/[\w.$]+)", d)
         focus = mm.group(1) if mm else d.strip()[:120]
     except PhoneError:
         pass
     awake = "?"
     try:
-        p = _sh("dumpsys power | grep -E 'mWakefulness='", s)
+        p = _sh("dumpsys power | grep -E 'mWakefulness='", s, check=False)
         awake = "Awake" in p
     except PhoneError:
         pass
@@ -406,17 +459,45 @@ def ui(ser: str | None = None, clickable_only: bool = False,
 
     ``xml=`` skips adb entirely — used by the offline self-test.
     """
-    s = serial(ser) if xml is None else (ser or "offline")
+    from_device = xml is None          # capture before we overwrite it
+    s = serial(ser) if from_device else (ser or "offline")
     t0 = time.time()
-    if xml is None:
+    if from_device:
         xml = _dump_xml(s)
     items, snap_map = _parse(xml, clickable_only, named_only, limit)
+
+    # Some apps hand back an empty shell on purpose (WeChat is the worst: two
+    # nodes for a whole chat page). Rather than reporting "nothing there",
+    # fall back to reading the pixels -- the caller does not have to know.
+    if from_device and len(items) < 5:
+        try:
+            o = ocr(s)
+            if o["count"] > len(items):
+                return {
+                    "serial": s, "backend": "ocr", "ui_count": len(items),
+                    "count": o["count"],
+                    "elapsed_ms": int((time.time() - t0) * 1000),
+                    "image": o["image"], "map": o["map"], "items": o["items"],
+                    "note": ("无障碍树几乎是空的（这个界面反抓取，微信聊天页就是这样），"
+                             "已自动改用 OCR 看屏幕。下面 idx 对应 OCR 行，"
+                             "坐标已是手机真实分辨率，可直接 phone_tap(idx=..)。"),
+                }
+        except Exception as e:  # noqa: BLE001 - OCR is optional, never fatal
+            snap_err = str(e)[:150]
+        else:
+            snap_err = None
+    else:
+        snap_err = None
+
     snap = {
-        "serial": s, "count": len(items), "elapsed_ms": int((time.time() - t0) * 1000),
+        "serial": s, "backend": "ui", "count": len(items),
+        "elapsed_ms": int((time.time() - t0) * 1000),
         "map": snap_map, "items": items,
         "note": "C=可点 E=可输入 S=可滚动；动作：phone_tap(idx=..)。"
                 "键盘弹出后坐标会变，重新 phone_ui 再点。",
     }
+    if snap_err:
+        snap["ocr_error"] = snap_err
     if save_raw:
         snap["xml"] = xml[:200000]
     _LAST[s] = {"items": items, "ts": time.time()}
@@ -650,12 +731,69 @@ def install_keyboard(ser: str | None = None, url: str | None = None) -> dict[str
     return res
 
 
-def text(content: str, ser: str | None = None, submit: bool = False,
-         clear: bool = False) -> dict[str, Any]:
-    """Type into whatever is focused.
+def _ime_state(ser: str) -> dict[str, Any]:
+    """Best-effort read of the input-method state.
 
-    ASCII goes through ``input text``. Anything non-ASCII goes through
-    ADBKeyboard's broadcast (``input text`` would silently drop or mangle it).
+    Android 16 renamed the fields (``mServedInputConnection`` is gone, it is
+    ``fallbackInputConnection`` now), so this is a *hint* only -- the real
+    proof of a successful injection is reading the text back.
+    """
+    try:
+        raw = _sh("dumpsys input_method | grep -E 'InputConnection=|"
+                  "mCurMethodId=|mInputShown='", ser, check=False)
+    except PhoneError:
+        return {"has_conn": None, "shown": None, "method": "", "raw": ""}
+    m = re.search(r"mCurMethodId=(\S+)", raw)
+    conns = [ln for ln in raw.splitlines() if "InputConnection=" in ln]
+    has_conn: bool | None = None
+    if conns:
+        has_conn = not all("=null" in ln for ln in conns)
+    return {"has_conn": has_conn, "shown": "mInputShown=true" in raw,
+            "method": m.group(1) if m else "", "raw": raw.strip()[:300]}
+
+
+def _set_ime(ser: str, board: str) -> bool:
+    """Switch the default IME and *wait until it actually took effect*."""
+    _sh(f"ime enable {board}", ser)
+    _sh(f"ime set {board}", ser)
+    for _ in range(16):
+        if _current_ime(ser).strip() == board:
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _broadcast(ser: str, action: str, extra: str = "") -> str:
+    return _sh(f"am broadcast -a {action}{extra}", ser, check=False)
+
+
+def _editable_target(ser: str) -> dict[str, Any] | None:
+    """The field to type into: the focused one, else the biggest EditText."""
+    snap = ui(ser, named_only=False, limit=1200)
+    cands = [i for i in snap["items"] if i.get("editable")]
+    if not cands:
+        return None
+    pool = [i for i in cands if i.get("focused")] or cands
+    return max(pool, key=lambda i: (i["bounds"][2] - i["bounds"][0]) *
+               (i["bounds"][3] - i["bounds"][1]))
+
+
+def text(content: str, ser: str | None = None, submit: bool = False,
+         clear: bool = False, verify: bool = True, x: int | None = None,
+         y: int | None = None) -> dict[str, Any]:
+    """Type into the current input field — and prove it landed.
+
+    Two rules learned the hard way on a real Xiaomi 15:
+
+    1. **Switch the IME first, then tap the field.** Switching IME tears down
+       the InputConnection; a field focused *before* the switch has nothing
+       attached and the broadcast evaporates.
+    2. **``am broadcast`` returns success even when nobody is listening**, so a
+       send is only real if the text can be read back. If it cannot, focus and
+       broadcast again — a single miss must not end the attempt.
+
+    ``input text`` cannot carry non-ASCII on any Android, so Chinese has to go
+    through ADBKeyboard.
     """
     s = serial(ser)
     if not content:
@@ -663,36 +801,95 @@ def text(content: str, ser: str | None = None, submit: bool = False,
     ascii_only = all(ord(c) < 128 for c in content)
     info: dict[str, Any] = {"serial": s, "chars": len(content), "ascii": ascii_only}
 
+    if x is not None and y is not None:
+        target: dict[str, Any] = {"x": int(x), "y": int(y), "class": "(指定坐标)"}
+    else:
+        got = _editable_target(s)
+        if got is None:
+            raise PhoneError(
+                "这一屏没有输入框（没有 EditText），我没法自动找焦点。\n"
+                "  办法：先 phone_ui 看清输入区位置，再 phone_text(..., x=.., y=..) 指定坐标。")
+        target = got
+
     if ascii_only:
-        payload = content.replace(" ", "%s")
-        _inject(f"input text {_q(payload)}", s)
+        _inject(f"input tap {target['x']} {target['y']}", s)
+        time.sleep(0.5)
+        _inject(f"input text {_q(content.replace(' ', '%s'))}", s)
         info["method"] = "input text"
     else:
         if not _has_keyboard(s):
             raise PhoneError(
                 "中文没法用 adb 的 input text 打进去（它只认 ASCII）。两条路：\n"
-                "  ① 运行 phone_keyboard 装 ADBKeyboard（开源、50KB、一次就好），之后中文随便打；\n"
+                "  ① 运行 phone_keyboard 装 ADBKeyboard（开源、17KB、一次就好），之后中文随便打；\n"
                 "  ② 你自己用手机输入法打，我只负责点。")
         prev = _current_ime(s)
         switched = prev != _ADBKEY_BOARD
-        try:
-            if switched:
-                _sh(f"ime enable {_ADBKEY_BOARD}", s)
-                _sh(f"ime set {_ADBKEY_BOARD}", s)
-                time.sleep(0.45)
-            if clear:
-                _sh("am broadcast -a ADB_CLEAR_TEXT", s)
-            _sh(f"am broadcast -a ADB_INPUT_TEXT --es msg {_q(content)}", s)
-        finally:
-            if switched and prev:
-                _sh(f"ime set {prev}", s)
+        if switched:
+            if not _set_ime(s, _ADBKEY_BOARD):
+                info["ime_warning"] = f"输入法切到 ADBKeyboard 没生效（现在 {_current_ime(s)}）"
+        info["ime_during"] = _current_ime(s)
+
+        attempts = 3 if verify else 1
+        for attempt in range(1, attempts + 1):
+            # tap *after* the switch: that is what (re)attaches the connection
+            _inject(f"input tap {target['x']} {target['y']}", s)
+            time.sleep(1.0)
+            if clear and attempt == 1:
+                _broadcast(s, "ADB_CLEAR_TEXT")
+                time.sleep(0.5)
+            elif attempt > 1:
+                # a failed attempt may have left half the text behind
+                _broadcast(s, "ADB_CLEAR_TEXT")
+                time.sleep(0.5)
+            _broadcast(s, "ADB_INPUT_TEXT", f" --es msg {_q(content)}")
+            time.sleep(1.4)
+            if not verify:
+                break
+            res = _verify_text(s, content)
+            info["attempts"] = attempt
+            if res.get("landed"):
+                info.update(res)
+                break
+            info.update(res)
+            if attempt < attempts:
+                time.sleep(0.6)
         info["method"] = "ADBKeyboard broadcast"
-        info["ime_restored"] = prev if switched else "（本来就是它）"
+        if switched and prev:
+            _sh(f"ime set {prev}", s, check=False)
+            time.sleep(0.3)
+            info["ime_restored"] = prev
+        else:
+            info["ime_restored"] = "（本来就是它）"
+
     if submit:
-        time.sleep(0.25)
+        time.sleep(0.3)
         _inject("input keyevent KEYCODE_ENTER", s)
         info["submitted"] = True
-    return {"ok": True, **info}
+
+    if verify and "landed" not in info:
+        info.update(_verify_text(s, content))
+    return {"ok": bool(info.get("landed", not verify)),
+            "field": {"x": target["x"], "y": target["y"],
+                      "class": target.get("class", "")}, **info}
+
+
+def _verify_text(ser: str, content: str) -> dict[str, Any]:
+    """Read the field back: a send that did not change anything is a failure."""
+    probe = content.strip()[:6]
+    if not probe:
+        return {}
+    try:
+        snap = ui(ser, named_only=False, limit=1200)
+    except PhoneError:
+        return {"verified": None, "note": "读不回界面，无法确认是否写入"}
+    for it in snap["items"]:
+        hay = (it.get("text") or "") + (it.get("desc") or "")
+        if probe in hay:
+            return {"verified": True, "landed": True,
+                    "field": {"class": it["class"], "text": hay[:80],
+                              "bounds": it["bounds"]}}
+    return {"verified": False, "landed": False,
+            "note": "广播返回成功但界面上找不到这段文字 —— 大概率没有真正写入。"}
 
 
 # ---------------------------------------------------------------------------
@@ -735,25 +932,47 @@ def open_app(package: str, ser: str | None = None,
 # ---------------------------------------------------------------------------
 def ocr(ser: str | None = None, scale: float = 1.0,
         region: list[int] | None = None) -> dict[str, Any]:
-    """Read the screen with local OCR — for UIs that expose no accessibility tree."""
+    """Read the screen with local OCR — for UIs that expose no accessibility tree.
+
+    WeChat is the reason this exists: its chat page returns an empty tree, so
+    the only way to see who said what is pixels. Coordinates come back in the
+    phone's real resolution, so they can be fed straight back to ``tap``.
+    """
     from . import ocr as ocr_mod
-    shot = screenshot(ser=ser, save=False)
+    s = serial(ser)
+    shot = screenshot(ser=s, save=False)
     t0 = time.time()
     res = ocr_mod.ocr_image(shot["png"], scale=scale, region=region)
-    lines = res.get("lines") or res.get("items") or []
-    tappable = [l for l in lines if (l.get("text") or "").strip()]
-    out_lines = []
-    for i, l in enumerate(tappable, 1):
-        l["idx"] = i
-        out_lines.append(f"[{i:>3}] {_pad('\"' + l['text'][:30] + '\"', 34)} "
-                         f"@({l['x']},{l['y']})")
-    _LAST[serial(ser)] = {"items": [dict(l, clickable=True, class_="Text")
-                                    for l in tappable], "ts": time.time()}
-    return {"serial": serial(ser), "count": len(tappable),
+    raw_lines = res.get("lines") or []
+
+    items: list[dict[str, Any]] = []
+    for l in raw_lines:
+        text = (l.get("text") or "").strip()
+        if not text:
+            continue
+        rect = l.get("rect") or [0, 0, 0, 0]
+        cx, cy = l.get("center") or [(rect[0] + rect[2]) // 2,
+                                     (rect[1] + rect[3]) // 2]
+        items.append({
+            "idx": len(items) + 1, "text": text, "desc": "",
+            "class": "Text", "id": "",
+            "bounds": [int(v) for v in rect],
+            "x": int(cx), "y": int(cy),
+            "clickable": True, "long_clickable": False, "scrollable": False,
+            "editable": False, "checked": False, "focused": False,
+            "enabled": True, "depth": 0,
+        })
+    for i, it in enumerate(items, 1):
+        it["idx"] = i
+
+    lines = [f"[{it['idx']:>3}] {_pad(chr(34) + it['text'][:30] + chr(34), 34)} "
+             f"@({it['x']},{it['y']})" for it in items]
+    _LAST[s] = {"items": items, "ts": time.time()}
+    return {"serial": s, "count": len(items),
             "elapsed_ms": int((time.time() - t0) * 1000),
             "image": {"width": shot["width"], "height": shot["height"]},
-            "map": "\n".join(out_lines), "items": tappable,
-            "note": "像素兜底：坐标已换算回手机真实分辨率，可直接 phone_tap(idx=..)。"}
+            "map": "\n".join(lines), "items": items,
+            "note": "像素兜底：坐标已是手机真实分辨率，可直接 phone_tap(idx=..)。"}
 
 
 # ---------------------------------------------------------------------------
@@ -778,7 +997,7 @@ PHONE_DEFS = [
          "path": {"type": "string"}, "serial": {"type": "string"}}}},
 
     {"name": "phone_ui",
-     "description": "读手机界面控件树，返回带编号的可点/可输入/可滚动列表（含文字、类型、坐标、资源 id）。优先用它，比截图省事且精准。",
+     "description": "读手机界面控件树，返回带编号的可点/可输入/可滚动列表（含文字、类型、坐标、资源 id）。优先用它，比截图省事且精准。若某界面反抓取（微信聊天页只给 2 个空壳节点），会自动改用 OCR 并把 backend 标成 ocr。",
      "inputSchema": {"type": "object", "properties": {
          "clickable_only": {"type": "boolean", "default": False},
          "named_only": {"type": "boolean", "default": True},
@@ -824,10 +1043,12 @@ PHONE_DEFS = [
          "required": ["name"]}},
 
     {"name": "phone_text",
-     "description": "往当前焦点输入框打字（中文自动走 ADBKeyboard 注入）。submit=true 打完按回车。",
+     "description": "往当前输入框打字，打完读回验证（中文自动切 ADBKeyboard 注入并还原你的输入法）。输入框不是 EditText 的界面（如小米便签正文）用 x/y 指定坐标。",
      "inputSchema": {"type": "object", "properties": {
          "content": {"type": "string"}, "submit": {"type": "boolean", "default": False},
          "clear": {"type": "boolean", "default": False},
+         "x": {"type": "integer", "description": "输入框中心 x（界面没有 EditText 时必填）"},
+         "y": {"type": "integer", "description": "输入框中心 y"},
          "serial": {"type": "string"}}, "required": ["content"]}},
 
     {"name": "phone_keyboard",
