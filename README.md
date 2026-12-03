@@ -53,6 +53,21 @@ wincontrol phone open com.tencent.mm    # 把微信调到前台
     OCR（返回里 `backend` 标成 `ocr`），一行一坐标，照样能点。这是微信，不是故障。
   - *小米便签正文*这类**自绘控件**：里面根本没有 `EditText`，自动找焦点会失败。这时用
     `phone_text("内容", x=600, y=900)` 直接给坐标。
+- **通知横幅会毁掉一次输入，还会让你点错地方。** 横幅弹出时抢走焦点，广播就没人接；
+  它盖住标题栏时，你点"搜索"其实点在横幅上（我点出过一次微信跳转到设置）。
+  `phone_text` 注入前会先收起通知栏；重要操作前建议直接开勿扰。
+- **ADBKeyboard 会被 HyperOS 当后台应用清掉。** 它死了以后 `am broadcast` 依然返回成功，
+  输入框就是空的——最难查的一类失败。`phone_text` 现在每次注入前先 `ps` 确认它还活着，
+  死了就自动拉起来。
+- **微信的"发送"是白字绿底，OCR 读不出、控件树里也没有。** 用 `phone_tap_color("green")`
+  按像素找那个绿色块再点；`dry_run=true` 可以只定位不点。
+
+想让手机安静地让我干活，开工前先关掉勿扰之外的一切打扰：
+
+```bash
+adb shell cmd notification set_dnd on     # 干活期间别弹横幅
+adb shell cmd notification set_dnd off    # 干完恢复
+```
 
 离线自检（不插手机也能跑，验证解析与坐标换算）：
 `python -m wincontrol.phone_selftest`

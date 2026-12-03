@@ -52,6 +52,7 @@ PHONE_HELP = """用法：wincontrol phone <命令> [参数]
   tap <x> <y>                  按坐标点
   tap idx=<n>                  按上次 ui 的编号点（不用算坐标）
   tap "<文字>"                 按可见文字点
+  tapcolor green [--dry]       按颜色点按钮（微信发送键是白字绿底，OCR 读不出）
   swipe <x1> <y1> <x2> <y2> [ms]
   key <home|back|enter|...>    按键
   text "<内容>" [--submit] [--clear]
@@ -122,6 +123,10 @@ def _phone_cli(argv: list[str]) -> None:
             for h in hits[:20]:
                 print(f"@{h['x']},{h['y']}  {h['class']}  "
                       f"{h['text'] or h['desc']}  id={h['id']}")
+        elif cmd == "tapcolor":
+            print(json.dumps(phone.tap_color(rest[0] if rest else "green",
+                                             dry_run="dry" in flags),
+                             ensure_ascii=False))
         elif cmd == "tap":
             if "idx" in kv:
                 print(json.dumps(phone.tap(idx=kv["idx"]), ensure_ascii=False))

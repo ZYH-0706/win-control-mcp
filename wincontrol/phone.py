@@ -650,6 +650,54 @@ def tap(x: int | None = None, y: int | None = None, idx: int | None = None,
     return out
 
 
+def tap_color(color: str = "green", ser: str | None = None,
+              region: list[int] | None = None, dry_run: bool = False) -> dict[str, Any]:
+    """Tap a solid-colour button by finding its colour instead of its text.
+
+    WeChat's send button is white text on WeChat-green: OCR returns nothing for
+    it, so there is no text to search for and no node in the tree. Colour is the
+    only reliable handle. ``region`` defaults to the bottom half of the screen,
+    where send buttons live.
+    """
+    import io as _io
+    try:
+        from PIL import Image
+    except ImportError as e:
+        raise PhoneError("需要 Pillow 才能按颜色找按钮：pip install pillow") from e
+
+    s = serial(ser)
+    shot = screenshot(ser=s, save=False)
+    data = shot["png"]
+    im = Image.open(_io.BytesIO(data) if isinstance(data, (bytes, bytearray))
+                    else data).convert("RGB")
+    W, H = im.size
+    left, top, right, bottom = (region if region else [0, H // 2, W, H])
+    px = im.load()
+
+    def _is_green(r: int, g: int, b: int) -> bool:
+        return g > 120 and r < 110 and g - r > 50 and b < 150
+
+    def _is_red(r: int, g: int, b: int) -> bool:
+        return r > 150 and g < 100 and r - g > 70
+
+    test = {"green": _is_green, "red": _is_red}.get(color)
+    if not test:
+        raise PhoneError(f"支持的颜色：green / red，不支持 {color}")
+
+    pts = [(x, y) for y in range(top, bottom, 2) for x in range(left, right, 2)
+           if test(*px[x, y])]
+    if len(pts) < 50:
+        raise PhoneError(f"屏幕{region or '下半部分'}里没找到{color}色按钮（只命中 {len(pts)} 像素）。"
+                         "换个 region，或先 phone_shot 看一眼。")
+    cx = sum(q[0] for q in pts) // len(pts)
+    cy = sum(q[1] for q in pts) // len(pts)
+    out: dict[str, Any] = {"ok": True, "color": color, "x": cx, "y": cy,
+                           "pixels": len(pts)}
+    if not dry_run:
+        _inject(f"input tap {cx} {cy}", s)
+    return out
+
+
 def long_press(x: int, y: int, ms: int = 700, ser: str | None = None) -> dict[str, Any]:
     s = serial(ser)
     _inject(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} {int(ms)}", s)
@@ -752,6 +800,35 @@ def _ime_state(ser: str) -> dict[str, Any]:
             "method": m.group(1) if m else "", "raw": raw.strip()[:300]}
 
 
+def _ensure_keyboard_alive(ser: str) -> bool:
+    """ADBKeyboard is a normal background app, so HyperOS eventually kills it.
+
+    A dead IME is the worst kind of failure: `am broadcast` still reports
+    success, the field just stays empty. Check the process and revive it.
+    """
+    out = _sh("ps -A | grep com.android.adbkeyboard", ser, check=False)
+    if "com.android.adbkeyboard" in out:
+        return True
+    _sh("am force-stop com.android.adbkeyboard", ser, check=False)
+    _sh(f"ime set {_ADBKEY_BOARD}", ser, check=False)
+    time.sleep(1.6)
+    out = _sh("ps -A | grep com.android.adbkeyboard", ser, check=False)
+    return "com.android.adbkeyboard" in out
+
+
+def _quiet_notifications(ser: str) -> None:
+    """Dismiss heads-up popups.
+
+    A notification banner sliding in *during* typing takes focus away from the
+    field and the injection is silently dropped. It also covers the title bar,
+    which is how a tap on WeChat's search icon ended up opening Settings.
+    """
+    _sh("cmd statusbar expand-notifications", ser, check=False)
+    time.sleep(0.4)
+    _sh("cmd statusbar collapse", ser, check=False)
+    time.sleep(0.4)
+
+
 def _set_ime(ser: str, board: str) -> bool:
     """Switch the default IME and *wait until it actually took effect*."""
     _sh(f"ime enable {board}", ser)
@@ -822,6 +899,8 @@ def text(content: str, ser: str | None = None, submit: bool = False,
                 "中文没法用 adb 的 input text 打进去（它只认 ASCII）。两条路：\n"
                 "  ① 运行 phone_keyboard 装 ADBKeyboard（开源、17KB、一次就好），之后中文随便打；\n"
                 "  ② 你自己用手机输入法打，我只负责点。")
+        _ensure_keyboard_alive(s)
+        _quiet_notifications(s)
         prev = _current_ime(s)
         switched = prev != _ADBKEY_BOARD
         if switched:
@@ -1005,6 +1084,16 @@ PHONE_DEFS = [
          "save_raw": {"type": "boolean", "default": False},
          "serial": {"type": "string"}}}},
 
+    {"name": "phone_tap_color",
+     "description": "按颜色点按钮（绿/红）。微信等 App 的发送键是白字绿底，OCR 读不出文字、控件树里也没有，只能靠颜色。默认在下半屏找。",
+     "inputSchema": {"type": "object", "properties": {
+         "color": {"type": "string", "enum": ["green", "red"], "default": "green"},
+         "region": {"type": "array", "items": {"type": "integer"},
+                    "description": "[left, top, right, bottom]，默认下半屏"},
+         "dry_run": {"type": "boolean", "default": False,
+                     "description": "只找位置不点击"},
+         "serial": {"type": "string"}}}},
+
     {"name": "phone_find",
      "description": "在手机界面里按文字 / content-desc / 资源 id / 控件类型查找控件，返回坐标。",
      "inputSchema": {"type": "object", "properties": {
@@ -1086,6 +1175,7 @@ PHONE_DEFS = [
 _DISPATCH = {
     "phone_status": status, "phone_connect": connect, "phone_shot": screenshot,
     "phone_ui": ui, "phone_find": find, "phone_tap": tap, "phone_swipe": swipe,
+    "phone_tap_color": tap_color,
     "phone_long_press": long_press, "phone_key": key, "phone_text": text,
     "phone_keyboard": install_keyboard, "phone_apps": apps,
     "phone_open": open_app, "phone_ocr": ocr, "phone_wake": wake,
