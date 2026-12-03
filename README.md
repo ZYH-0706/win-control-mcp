@@ -404,6 +404,16 @@ Claude Code 一行：
 claude mcp add --transport stdio wincontrol -- wincontrol-server
 ```
 
+### 装完／改完，先跑一次自检
+
+```bash
+wincontrol-doctor            # 或 python -m wincontrol.doctor
+```
+
+它会直接回答四件事：包从哪儿装的、宿主该指向哪个 exe、配置里是否登记了它、
+comtypes/OCR 这些可选后端在不在。**路径失效、忘了重启、没点信任，都在这一步现形。**
+双击项目里的 `诊断自检.bat` 也一样。
+
 ### 一句话记法
 
 | 场景 | 要做什么 |

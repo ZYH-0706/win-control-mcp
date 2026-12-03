@@ -4,4 +4,4 @@ Design principle: prefer window handles over blind coordinates, and always
 re-perceive state before acting.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.5.1"
